@@ -339,15 +339,18 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 return Result.success(houseId)
             }
 
-            val batch = db.batch()
-            batch.update(
+            // Step 1: Commit household membership + member card and wait for server confirmation.
+            // Splitting activeHouseholdId update into Step 2 prevents local snapshot listeners from
+            // subscribing to stations/beans/brewLogs before memberIds is updated on the server.
+            val joinBatch = db.batch()
+            joinBatch.update(
                 houseRef,
                 mapOf(
                     "memberIds" to FieldValue.arrayUnion(uid),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.set(
+            joinBatch.set(
                 memberRef,
                 mapOf(
                     "uid" to uid,
@@ -356,20 +359,36 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "joinedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
             )
-            batch.update(
-                userRef,
-                mapOf(
-                    "activeHouseholdId" to houseId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
             try {
-                batch.commit().await()
+                joinBatch.commit().await()
             } catch (e: FirebaseFirestoreException) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                     return Result.failure(BlockedMemberException())
                 }
                 throw e
+            }
+
+            // Step 2: Now that server security rules recognize uid as a household member,
+            // switch activeHouseholdId (creating user doc if missing).
+            val userSnap = userRef.get().await()
+            if (userSnap.exists()) {
+                userRef.update(
+                    mapOf(
+                        "activeHouseholdId" to houseId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "uid" to uid,
+                    "displayName" to displayName,
+                    "email" to auth.currentUser?.email?.take(160),
+                    "photoUrl" to photoUrl,
+                    "activeHouseholdId" to houseId,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                userRef.set(payload).await()
             }
             Result.success(houseId)
         } catch (e: CancellationException) {

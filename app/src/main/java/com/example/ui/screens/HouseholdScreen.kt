@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.InviteLinkHelper
 import com.example.data.model.Household
 import com.example.data.model.HouseholdMember
 import com.example.data.model.UserProfile
@@ -101,7 +102,7 @@ fun HouseholdScreen(
 ) {
     val context = LocalContext.current
     val isAdmin = household.ownerId == currentUserId
-    val deepLink = "dialin://join?code=${household.inviteCode}"
+    val deepLink = InviteLinkHelper.buildShareUrl(household.inviteCode)
 
     var showRotateConfirm by remember { mutableStateOf(false) }
     var blockingMember by remember { mutableStateOf<HouseholdMember?>(null) }
@@ -423,7 +424,7 @@ fun HouseholdScreen(
                         OutlinedTextField(
                             value = switchCodeInput,
                             onValueChange = { raw ->
-                                switchCodeInput = raw.uppercase().filter { it.isLetterOrDigit() }.take(6)
+                                switchCodeInput = InviteLinkHelper.sanitizeInviteInput(raw)
                             },
                             label = { Text(stringResource(R.string.gate_invite_code_label)) },
                             singleLine = true,

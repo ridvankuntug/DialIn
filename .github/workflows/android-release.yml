@@ -99,8 +99,9 @@ jobs:
       - name: Sürüm bilgisini çıkar
         id: version
         run: |
-          BASE_NAME=$(grep -m1 'versionName =' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          BASE_CODE=$(grep -m1 'baseVersionCode =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          MAJOR_NAME=$(grep -m1 'val majorVersionName =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          BASE_CODE=$(grep -m1 'val baseVersionCode =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          BASE_NAME="${MAJOR_NAME}.${BASE_CODE}"
           CI_BUILD_NUMBER="${{ github.run_number }}"
           CI_VERSION_CODE=$((BASE_CODE + CI_BUILD_NUMBER))
           TAG_NAME="v${BASE_NAME}-b${CI_BUILD_NUMBER}"

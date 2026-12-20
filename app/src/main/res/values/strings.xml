@@ -297,7 +297,7 @@
     <string name="loading_history">Geçmiş yükleniyor…</string>
     <string name="unknown_brewer">Ev Üyesi</string>
 
-    <!-- In-App Update (Off-Play GitHub Releases) -->
+    <!-- In-App Update (GitHub Releases Check -> Browser Redirect) -->
     <string name="update_card_title">Uygulama Sürümü &amp; Güncelleme</string>
     <string name="update_current_version">Mevcut sürüm: %1$s</string>
     <string name="update_repo_source">Kaynak: %1$s</string>
@@ -308,24 +308,16 @@
     <string name="update_available_badge">Yeni Sürüm: %1$s</string>
     <string name="update_available_title">Yeni Sürüm Hazır (%1$s)</string>
     <string name="update_available_subtitle">Şu anki sürümünüz: %1$s</string>
+    <string name="update_browser_redirect_hint">Yeni sürümü incelemek ve indirmek için GitHub sürüm sayfası tarayıcıda açılacaktır.</string>
     <string name="update_notes_label">Sürüm Notları</string>
     <string name="update_notes_empty">Bu sürüm için ek not eklenmemiş.</string>
-    <string name="update_download_install">İndir ve Yükle</string>
+    <string name="update_open_release_page">GitHub\'da Aç</string>
     <string name="update_later">Daha Sonra</string>
-    <string name="update_downloading_title">Güncelleme İndiriliyor</string>
-    <string name="update_downloading_progress">%1$s / %2$s</string>
-    <string name="update_downloading_indeterminate">%1$s indirildi…</string>
-    <string name="update_permission_title">Yükleme İzni Gerekli</string>
-    <string name="update_permission_desc">APK dosyasını kurabilmek için Ayarlar ekranından DialIn için \"Bilinmeyen kaynaklardan uygulama yükleme\" iznini açın.</string>
-    <string name="update_permission_open_settings">Ayarları Aç</string>
-    <string name="update_install_now">Kurulumu Başlat</string>
     <string name="update_error_not_configured">Güncelleme kontrolü için henüz gerçek GitHub repo adresi tanımlanmamış.</string>
     <string name="update_error_invalid_release">Geçersiz sürüm bilgisi alındı.</string>
     <string name="update_error_no_release">Henüz yayınlanmış bir GitHub Release bulunamadı.</string>
-    <string name="update_error_no_apk">%1$s sürümünde ekli APK dosyası bulunamadı.</string>
     <string name="update_error_rate_limit">GitHub API istek sınırına ulaşıldı. Daha sonra tekrar deneyin.</string>
     <string name="update_error_http">Sunucu hatası (HTTP %1$d).</string>
     <string name="update_error_network">Güncelleme sunucusuna bağlanılamadı. İnternet bağlantınızı kontrol edin.</string>
-    <string name="update_error_download">APK dosyası indirilemedi. Lütfen tekrar deneyin.</string>
-    <string name="update_error_install_launch">Paket yükleyici başlatılamadı.</string>
+    <string name="update_error_open_browser">GitHub sürüm sayfası tarayıcıda açılamadı.</string>
 </resources>

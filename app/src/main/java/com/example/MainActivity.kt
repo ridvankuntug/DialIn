@@ -81,14 +81,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.DialInRepository
+import com.example.data.InviteLinkHelper
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
 import com.example.data.signOutFromApp
@@ -145,16 +143,8 @@ class MainActivity : ComponentActivity() {
         extractInviteCode(intent)?.let { pendingInviteCode = it }
     }
 
-    private fun extractInviteCode(intent: Intent?): String? {
-        val data = intent?.data ?: return null
-        if (data.scheme.equals("dialin", ignoreCase = true) &&
-            data.host.equals("join", ignoreCase = true)
-        ) {
-            val raw = data.getQueryParameter("code")?.trim()?.uppercase()
-            if (raw != null && Regex("^[A-Z0-9]{6}$").matches(raw)) return raw
-        }
-        return null
-    }
+    private fun extractInviteCode(intent: Intent?): String? =
+        InviteLinkHelper.extractCodeFromUri(intent?.data)
 }
 
 @Composable
@@ -163,7 +153,6 @@ private fun DialInRoot(
     onConsumePendingInvite: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val updateVm: AppUpdateViewModel = viewModel()
     val updateState by updateVm.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by updateVm.showDialog.collectAsStateWithLifecycle()
@@ -172,16 +161,6 @@ private fun DialInRoot(
 
     LaunchedEffect(Unit) {
         updateVm.checkForUpdates(context, isManual = false)
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                updateVm.onResumeCheckInstallPermission(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(Unit) {
@@ -215,10 +194,8 @@ private fun DialInRoot(
             currentVersionLabel = updateVm.currentVersionLabel,
             updateState = updateState,
             onDismiss = { updateVm.dismissUpdateDialog() },
-            onStartDownload = { release -> updateVm.startDownloadAndInstall(context, release) },
-            onCancelDownload = { release -> updateVm.cancelDownload(release) },
-            onOpenPermissionSettings = { updateVm.requestInstallPermission(context) },
-            onRetryInstall = { updateVm.retryInstall(context) }
+            onOpenReleasePage = { release -> updateVm.openReleasePage(context, release) },
+            onRetryCheck = { updateVm.checkForUpdates(context, isManual = true) }
         )
     }
 }
@@ -397,100 +374,113 @@ private fun AuthenticatedApp(
                                     .align(Alignment.CenterHorizontally)
                             ) {
                                 when (selectedTab) {
-                                    MainTab.LOG -> if (stationsState is UiState.Loading || beansState is UiState.Loading) {
-                                        LoadingCenter(message = stringResource(R.string.loading_syncing))
-                                    } else QuickLogScreen(
-                                        activeStation = activeStation,
-                                        beans = beans,
-                                        selectedBeanId = selectedBeanId,
-                                        brewLogs = brewLogs,
-                                        isBusy = isBusy,
-                                        lastSavedFeedback = lastSavedFeedback,
-                                        onSelectBean = { vm.selectBean(it) },
-                                        onGoToStations = { vm.selectTab(MainTab.STATIONS) },
-                                        onGoToBeans = { vm.selectTab(MainTab.BEANS) },
-                                        onSaveBrew = { st, bn, dose, yield, time, grind, temp, notes, rating, text ->
-                                            vm.logBrew(
-                                                context = context,
-                                                station = st,
-                                                bean = bn,
-                                                doseG = dose,
-                                                yieldG = yield,
-                                                timeSeconds = time,
-                                                grindSetting = grind,
-                                                waterTempC = temp,
-                                                tastingNotes = notes,
-                                                rating = rating,
-                                                notes = text
+                                    MainTab.LOG -> when {
+                                        stationsState is UiState.Loading || beansState is UiState.Loading -> {
+                                            LoadingCenter(message = stringResource(R.string.loading_syncing))
+                                        }
+                                        stationsState is UiState.Error || beansState is UiState.Error -> {
+                                            ErrorRetryCenter(
+                                                onRetry = { vm.refreshHouseholdStreams() }
                                             )
-                                        },
-                                        onPinFeedbackSweetSpot = {
-                                            lastSavedFeedback?.let { fb ->
-                                                vm.toggleSweetSpot(context, fb.beanId, fb.logId, true)
+                                        }
+                                        else -> QuickLogScreen(
+                                            activeStation = activeStation,
+                                            beans = beans,
+                                            selectedBeanId = selectedBeanId,
+                                            brewLogs = brewLogs,
+                                            isBusy = isBusy,
+                                            lastSavedFeedback = lastSavedFeedback,
+                                            onSelectBean = { vm.selectBean(it) },
+                                            onGoToStations = { vm.selectTab(MainTab.STATIONS) },
+                                            onGoToBeans = { vm.selectTab(MainTab.BEANS) },
+                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, notes, rating, text ->
+                                                vm.logBrew(
+                                                    context = context,
+                                                    station = st,
+                                                    bean = bn,
+                                                    doseG = dose,
+                                                    yieldG = yield,
+                                                    timeSeconds = time,
+                                                    grindSetting = grind,
+                                                    waterTempC = temp,
+                                                    tastingNotes = notes,
+                                                    rating = rating,
+                                                    notes = text
+                                                )
+                                            },
+                                            onPinFeedbackSweetSpot = {
+                                                lastSavedFeedback?.let { fb ->
+                                                    vm.toggleSweetSpot(context, fb.beanId, fb.logId, true)
+                                                }
+                                            },
+                                            onDismissFeedback = { vm.dismissLastSavedFeedback() },
+                                            onShowMessage = { vm.emitMessage(it) }
+                                        )
+                                    }
+
+                                    MainTab.BEANS -> when (beansState) {
+                                        is UiState.Loading -> LoadingCenter(message = stringResource(R.string.loading_beans))
+                                        is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
+                                        is UiState.Success -> BeansScreen(
+                                            beans = beans,
+                                            stations = stations,
+                                            brewLogs = brewLogs,
+                                            activeStation = activeStation,
+                                            onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+                                                vm.saveBean(
+                                                    context = context,
+                                                    existingId = existingId,
+                                                    name = name,
+                                                    roaster = roaster,
+                                                    method = method,
+                                                    stationId = stationId,
+                                                    roastDate = roastDate,
+                                                    initialWeightG = weight,
+                                                    degassingDays = degassing,
+                                                    expectedTastingNotes = notes,
+                                                    region = region,
+                                                    variety = variety,
+                                                    process = process,
+                                                    altitude = altitude
+                                                )
+                                            },
+                                            onRestockBean = { beanId, addedG, newDate ->
+                                                vm.restockBean(context, beanId, addedG, newDate)
+                                            },
+                                            onUnpinSweetSpot = { log ->
+                                                vm.toggleSweetSpot(context, log.beanId, log.id, false)
                                             }
-                                        },
-                                        onDismissFeedback = { vm.dismissLastSavedFeedback() },
-                                        onShowMessage = { vm.emitMessage(it) }
-                                    )
+                                        )
+                                    }
 
-                                    MainTab.BEANS -> if (beansState is UiState.Loading) {
-                                        LoadingCenter(message = stringResource(R.string.loading_beans))
-                                    } else BeansScreen(
-                                        beans = beans,
-                                        stations = stations,
-                                        brewLogs = brewLogs,
-                                        activeStation = activeStation,
-                                        onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
-                                            vm.saveBean(
-                                                context = context,
-                                                existingId = existingId,
-                                                name = name,
-                                                roaster = roaster,
-                                                method = method,
-                                                stationId = stationId,
-                                                roastDate = roastDate,
-                                                initialWeightG = weight,
-                                                degassingDays = degassing,
-                                                expectedTastingNotes = notes,
-                                                region = region,
-                                                variety = variety,
-                                                process = process,
-                                                altitude = altitude
-                                            )
-                                        },
-                                        onRestockBean = { beanId, addedG, newDate ->
-                                            vm.restockBean(context, beanId, addedG, newDate)
-                                        },
-                                        onUnpinSweetSpot = { log ->
-                                            vm.toggleSweetSpot(context, log.beanId, log.id, false)
-                                        }
-                                    )
+                                    MainTab.STATIONS -> when (stationsState) {
+                                        is UiState.Loading -> LoadingCenter(message = stringResource(R.string.loading_stations))
+                                        is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
+                                        is UiState.Success -> StationsScreen(
+                                            stations = stations,
+                                            beans = beans,
+                                            activeStationId = activeStation?.id,
+                                            onSelectActive = { vm.selectActiveStation(it) },
+                                            onResetMaintenance = { vm.resetMaintenance(context, it) },
+                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold ->
+                                                vm.saveStation(
+                                                    context = context,
+                                                    existingId = existingId,
+                                                    name = name,
+                                                    method = method,
+                                                    machineName = machine,
+                                                    grinderName = grinder,
+                                                    grindUnit = unit,
+                                                    maintenanceThreshold = threshold
+                                                )
+                                            }
+                                        )
+                                    }
 
-                                    MainTab.STATIONS -> if (stationsState is UiState.Loading) {
-                                        LoadingCenter(message = stringResource(R.string.loading_stations))
-                                    } else StationsScreen(
-                                        stations = stations,
-                                        beans = beans,
-                                        activeStationId = activeStation?.id,
-                                        onSelectActive = { vm.selectActiveStation(it) },
-                                        onResetMaintenance = { vm.resetMaintenance(context, it) },
-                                        onSaveStation = { existingId, name, method, machine, grinder, unit, threshold ->
-                                            vm.saveStation(
-                                                context = context,
-                                                existingId = existingId,
-                                                name = name,
-                                                method = method,
-                                                machineName = machine,
-                                                grinderName = grinder,
-                                                grindUnit = unit,
-                                                maintenanceThreshold = threshold
-                                            )
-                                        }
-                                    )
-
-                                    MainTab.HISTORY -> if (logsState is UiState.Loading) {
-                                        LoadingCenter(message = stringResource(R.string.loading_history))
-                                    } else HistoryScreen(
+                                    MainTab.HISTORY -> when (logsState) {
+                                        is UiState.Loading -> LoadingCenter(message = stringResource(R.string.loading_history))
+                                        is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
+                                        is UiState.Success -> HistoryScreen(
                                         currentUserId = currentUserId,
                                         brewLogs = brewLogs,
                                         beans = beans,
@@ -518,6 +508,7 @@ private fun AuthenticatedApp(
                                             vm.deleteBrewLog(context, log, restore)
                                         }
                                     )
+                                    }
 
                                     MainTab.HOUSEHOLD -> HouseholdScreen(
                                         currentUserId = currentUserId,
@@ -783,6 +774,35 @@ private fun LoadingCenter(message: String? = null) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorRetryCenter(onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EspressoObsidian)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.error_generic),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.action_retry))
             }
         }
     }

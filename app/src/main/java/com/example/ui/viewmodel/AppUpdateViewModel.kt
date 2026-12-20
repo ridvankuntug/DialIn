@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.File
 
 class AppUpdateViewModel : ViewModel() {
 
@@ -33,7 +32,6 @@ class AppUpdateViewModel : ViewModel() {
 
     private var hasRunStartupCheck = false
     private var checkJob: Job? = null
-    private var downloadJob: Job? = null
 
     val currentVersionLabel: String
         get() = UpdateVersionComparator.formatCurrentVersionLabel(
@@ -51,13 +49,7 @@ class AppUpdateViewModel : ViewModel() {
         if (!isManual && hasRunStartupCheck) return
         if (!isManual) hasRunStartupCheck = true
 
-        val current = _updateState.value
-        if (current is AppUpdateState.Checking || current is AppUpdateState.Downloading) {
-            if (current is AppUpdateState.Downloading && isManual) {
-                _showDialog.value = true
-            }
-            return
-        }
+        if (_updateState.value is AppUpdateState.Checking) return
 
         checkJob?.cancel()
         checkJob = viewModelScope.launch {
@@ -97,13 +89,10 @@ class AppUpdateViewModel : ViewModel() {
     }
 
     fun openUpdateDialog() {
-        when (_updateState.value) {
-            is AppUpdateState.Available,
-            is AppUpdateState.Downloading,
-            is AppUpdateState.NeedsInstallPermission,
-            is AppUpdateState.ReadyToInstall -> _showDialog.value = true
+        when (val state = _updateState.value) {
+            is AppUpdateState.Available -> _showDialog.value = true
             is AppUpdateState.Error -> {
-                if ((_updateState.value as AppUpdateState.Error).release != null) {
+                if (state.release != null) {
                     _showDialog.value = true
                 }
             }
@@ -115,98 +104,17 @@ class AppUpdateViewModel : ViewModel() {
         _showDialog.value = false
     }
 
-    fun startDownloadAndInstall(context: Context, release: ReleaseInfo) {
-        if (downloadJob?.isActive == true) return
-        val appContext = context.applicationContext
-        _showDialog.value = true
-        downloadJob = viewModelScope.launch {
-            _updateState.value = AppUpdateState.Downloading(
-                release = release,
-                progressPercent = if (release.apkSizeBytes > 0L) 0 else null,
-                downloadedBytes = 0L,
-                totalBytes = release.apkSizeBytes
-            )
-
-            val downloadResult = AppUpdateManager.downloadApk(
-                context = appContext,
-                release = release
-            ) { downloaded, total, pct ->
-                _updateState.value = AppUpdateState.Downloading(
-                    release = release,
-                    progressPercent = pct,
-                    downloadedBytes = downloaded,
-                    totalBytes = total
-                )
-            }
-
-            downloadResult.onSuccess { apkFile ->
-                proceedToInstall(context, release, apkFile)
-            }.onFailure {
-                _updateState.value = AppUpdateState.Error(
-                    message = appContext.getString(R.string.update_error_download),
-                    release = release
-                )
-            }
-        }
-    }
-
-    fun cancelDownload(release: ReleaseInfo) {
-        downloadJob?.cancel()
-        downloadJob = null
-        _updateState.value = AppUpdateState.Available(release)
-        _showDialog.value = false
-    }
-
-    fun requestInstallPermission(context: Context) {
-        AppUpdateManager.openInstallPermissionSettings(context)
-    }
-
-    fun retryInstall(context: Context) {
-        val state = _updateState.value
-        val (release, path) = when (state) {
-            is AppUpdateState.NeedsInstallPermission -> state.release to state.apkFilePath
-            is AppUpdateState.ReadyToInstall -> state.release to state.apkFilePath
-            else -> return
-        }
-        val file = File(path)
-        if (!file.exists()) {
-            startDownloadAndInstall(context, release)
-            return
-        }
-        proceedToInstall(context, release, file)
-    }
-
-    fun onResumeCheckInstallPermission(context: Context) {
-        val state = _updateState.value as? AppUpdateState.NeedsInstallPermission ?: return
-        if (AppUpdateManager.canInstallPackages(context)) {
-            val file = File(state.apkFilePath)
-            if (file.exists()) {
-                proceedToInstall(context, state.release, file)
-            } else {
-                _updateState.value = AppUpdateState.Available(state.release)
-            }
-        }
-    }
-
-    private fun proceedToInstall(context: Context, release: ReleaseInfo, apkFile: File) {
-        if (!AppUpdateManager.canInstallPackages(context)) {
-            _updateState.value = AppUpdateState.NeedsInstallPermission(
-                release = release,
-                apkFilePath = apkFile.absolutePath
-            )
-            _showDialog.value = true
-            return
-        }
-        _updateState.value = AppUpdateState.ReadyToInstall(
-            release = release,
-            apkFilePath = apkFile.absolutePath
-        )
-        val launched = AppUpdateManager.launchApkInstaller(context, apkFile)
-        if (!launched) {
+    fun openReleasePage(context: Context, release: ReleaseInfo) {
+        val opened = AppUpdateManager.openReleasePage(context, release.releaseUrl)
+        if (opened) {
+            _showDialog.value = false
+        } else {
+            val errMsg = context.getString(R.string.update_error_open_browser)
             _updateState.value = AppUpdateState.Error(
-                message = context.getString(R.string.update_error_install_launch),
+                message = errMsg,
                 release = release
             )
+            _messages.tryEmit(errMsg)
         }
     }
 }

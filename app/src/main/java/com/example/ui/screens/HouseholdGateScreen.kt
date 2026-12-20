@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.InviteLinkHelper
 import com.example.data.model.Household
 import com.example.data.model.UiState
 import com.example.ui.components.StatusPill
@@ -481,7 +482,7 @@ fun HouseholdGateScreen(
                     OutlinedTextField(
                         value = inviteCode,
                         onValueChange = { raw ->
-                            inviteCode = raw.uppercase().filter { it.isLetterOrDigit() }.take(6)
+                            inviteCode = InviteLinkHelper.sanitizeInviteInput(raw)
                         },
                         label = { Text(stringResource(R.string.gate_invite_code_label)) },
                         placeholder = { Text(stringResource(R.string.gate_invite_code_hint)) },

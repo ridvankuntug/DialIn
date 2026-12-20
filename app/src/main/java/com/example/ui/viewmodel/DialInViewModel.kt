@@ -22,6 +22,7 @@ import com.example.data.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -135,6 +137,8 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    private val _streamRefreshNonce = MutableStateFlow(0)
+
     val effectiveHouseholdId: StateFlow<String?> = combine(
         activeHouseholdId,
         _optimisticHousehold
@@ -142,10 +146,17 @@ class DialInViewModel(
         opt?.id ?: serverHid
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    val householdState: StateFlow<UiState<Household?>> = effectiveHouseholdId
-        .flatMapLatest { hid ->
+    private val activeStreamTarget: StateFlow<Pair<String?, Int>> = combine(
+        effectiveHouseholdId,
+        _streamRefreshNonce
+    ) { hid, nonce -> hid to nonce }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null to 0)
+
+    val householdState: StateFlow<UiState<Household?>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
             if (hid.isNullOrBlank()) flowOf(UiState.Success(null))
             else repository.observeHousehold(hid)
+                .retryOnTransientPermissionDenied()
                 .map<Household?, UiState<Household?>> { serverHouse ->
                     if (serverHouse != null && serverHouse.id == _optimisticHousehold.value?.id && activeHouseholdId.value == serverHouse.id) {
                         _optimisticHousehold.value = null
@@ -157,10 +168,11 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val membersState: StateFlow<List<HouseholdMember>> = effectiveHouseholdId
-        .flatMapLatest { hid ->
+    val membersState: StateFlow<List<HouseholdMember>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
             if (hid.isNullOrBlank()) flowOf(emptyList())
             else repository.observeMembers(hid)
+                .retryOnTransientPermissionDenied()
                 .catch { error ->
                     val fsErr = findFirestoreException(error)
                     if (fsErr == null && error is CancellationException) throw error
@@ -169,10 +181,11 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val stationsState: StateFlow<UiState<List<BrewStation>>> = effectiveHouseholdId
-        .flatMapLatest { hid ->
+    val stationsState: StateFlow<UiState<List<BrewStation>>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
             if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
             else repository.observeStations(hid)
+                .retryOnTransientPermissionDenied()
                 .map<List<BrewStation>, UiState<List<BrewStation>>> { list ->
                     if (_activeStationId.value == null || list.none { it.id == _activeStationId.value }) {
                         _activeStationId.value = list.firstOrNull()?.id
@@ -184,10 +197,11 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val beansState: StateFlow<UiState<List<Bean>>> = effectiveHouseholdId
-        .flatMapLatest { hid ->
+    val beansState: StateFlow<UiState<List<Bean>>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
             if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
             else repository.observeBeans(hid)
+                .retryOnTransientPermissionDenied()
                 .map<List<Bean>, UiState<List<Bean>>> { list ->
                     if (_selectedBeanId.value == null || list.none { it.id == _selectedBeanId.value }) {
                         _selectedBeanId.value = list.firstOrNull { !it.isEmpty() }?.id ?: list.firstOrNull()?.id
@@ -199,10 +213,11 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val brewLogsState: StateFlow<UiState<List<BrewLog>>> = effectiveHouseholdId
-        .flatMapLatest { hid ->
+    val brewLogsState: StateFlow<UiState<List<BrewLog>>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
             if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
             else repository.observeBrewLogs(hid)
+                .retryOnTransientPermissionDenied()
                 .map<List<BrewLog>, UiState<List<BrewLog>>> { UiState.Success(it) }
                 .onStart { emit(UiState.Loading) }
                 .unwrapFirestoreError("Geçmiş kayıtlar yüklenemedi.")
@@ -245,6 +260,10 @@ class DialInViewModel(
 
     fun dismissCreationError() {
         _pendingCreation.value = null
+    }
+
+    fun refreshHouseholdStreams() {
+        _streamRefreshNonce.value = _streamRefreshNonce.value + 1
     }
 
     fun selectHousehold(context: Context, householdId: String) {
@@ -340,7 +359,11 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             result.onSuccess {
+                _activeStationId.value = null
+                _selectedBeanId.value = null
                 _showSetupWizard.value = false
+                _selectedTab.value = MainTab.LOG
+                _streamRefreshNonce.value = _streamRefreshNonce.value + 1
                 onJoined()
             }.onFailure { err ->
                 when (err) {
@@ -722,6 +745,17 @@ class DialInViewModel(
             }.onFailure {
                 emitMessage(context.getString(R.string.error_generic))
             }
+        }
+    }
+
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.retryOnTransientPermissionDenied():
+        kotlinx.coroutines.flow.Flow<T> = retryWhen { cause, attempt ->
+        val fsErr = findFirestoreException(cause)
+        if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && attempt < 3) {
+            delay(450L * (attempt + 1))
+            true
+        } else {
+            false
         }
     }
 

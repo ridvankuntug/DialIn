@@ -77,12 +77,9 @@ GitHub deponuzda **Settings -> Secrets and variables -> Actions -> New repositor
 
 ---
 
-## Uygulama İçi Güncelleme & Google Play Politikası Notu
+## Uygulama İçi Güncelleme & Google Play Uyumluluğu
 
-DialIn, Google Play dışından (**GitHub Releases**) doğrudan APK dağıtımı yapabilmeniz için uygulama içi sürüm denetimi, ilerleme göstergeli APK indirme ve `FileProvider` tabanlı kurulum akışı içerir (`REQUEST_INSTALL_PACKAGES`).
-
-> [!IMPORTANT]
-> **Google Play Dağıtımı İçin Önemli Not:** `REQUEST_INSTALL_PACKAGES` izni, Google Play Store / Creator Programı politikaları kapsamında kısıtlıdır. Uygulamayı ileride **Google Play Store** üzerinden yayınlarken `app/src/main/AndroidManifest.xml` dosyasındaki `REQUEST_INSTALL_PACKAGES` iznini ve doğrudan APK yükleme akışını Play derlemesinden kaldırmalısınız.
+DialIn, uygulama içinden GitHub Releases API üzerinden yeni sürüm kontrolü yapar ve yeni bir sürüm bulunduğunda kullanıcıyı doğrudan ilgili **GitHub Release sayfasına** (`Intent.ACTION_VIEW`) yönlendirir. Uygulama içinde APK indirme/kurulum akışı veya `REQUEST_INSTALL_PACKAGES` izni bulunmaz; bu sayede **Google Play Store** politikalarıyla tam uyumludur.
 
 ---
 

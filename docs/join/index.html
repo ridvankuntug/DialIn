@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DialIn — Ortak Kahve Evine Katıl</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #120e0c;
+      --surface: #1d1714;
+      --border: #382b24;
+      --copper: #e09f67;
+      --gold: #f0c975;
+      --text: #f5ede6;
+      --muted: #b5a69b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(circle at top, #281d17 0%, var(--bg) 65%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .brand {
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--copper);
+      letter-spacing: -0.4px;
+    }
+    .subtitle {
+      margin: 8px 0 20px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .code-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 18px;
+    }
+    .code-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .code-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: 6px;
+      color: var(--gold);
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 14px;
+      font-weight: 700;
+      font-size: 15px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+    .btn-primary {
+      background: var(--copper);
+      color: #120e0c;
+    }
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .hint {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">DialIn</div>
+    <p class="subtitle">Ortak kahve barına katılmak için uygulamayı açın veya davet kodunu kopyalayın.</p>
+    <div class="code-box">
+      <div class="code-label">6 Haneli Davet Kodu</div>
+      <div id="codeText" class="code-value">------</div>
+    </div>
+    <a id="openAppBtn" class="btn btn-primary" href="dialin://join">DialIn Uygulamasında Aç</a>
+    <button id="copyBtn" class="btn btn-secondary" type="button">Davet Koduyla Kopyala</button>
+    <a class="btn btn-secondary" href="https://github.com/ridvankuntug/DialIn/releases/latest">Uygulamayı İndir (APK)</a>
+    <p id="statusHint" class="hint">Uygulama otomatik açılmazsa yukarıdaki "DialIn Uygulamasında Aç" düğmesine dokunun.</p>
+  </main>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get("code") || "").trim().toUpperCase();
+      const valid = /^[A-Z0-9]{6}$/.test(raw) ? raw : "";
+
+      const codeEl = document.getElementById("codeText");
+      const openBtn = document.getElementById("openAppBtn");
+      const copyBtn = document.getElementById("copyBtn");
+      const hintEl = document.getElementById("statusHint");
+
+      if (valid) {
+        codeEl.textContent = valid;
+        const intentUrl =
+          "intent://join?code=" + valid +
+          "#Intent;scheme=dialin;package=com.aistudio.dialin.kfrtvq;end";
+        const customUrl = "dialin://join?code=" + valid;
+        openBtn.href = intentUrl;
+
+        setTimeout(function () {
+          window.location.href = customUrl;
+        }, 200);
+      } else {
+        codeEl.textContent = "YOK";
+        openBtn.href = "dialin://join";
+        hintEl.textContent = "Geçerli bir 6 haneli davet kodu bulunamadı.";
+      }
+
+      copyBtn.addEventListener("click", function () {
+        if (!valid) return;
+        navigator.clipboard.writeText(valid).then(function () {
+          copyBtn.textContent = "Kopyalandı: " + valid;
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -14,10 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,7 +24,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -64,9 +62,6 @@ fun AppUpdateCard(
     val isChecking = updateState is AppUpdateState.Checking
     val availableRelease = when (updateState) {
         is AppUpdateState.Available -> updateState.release
-        is AppUpdateState.Downloading -> updateState.release
-        is AppUpdateState.NeedsInstallPermission -> updateState.release
-        is AppUpdateState.ReadyToInstall -> updateState.release
         is AppUpdateState.Error -> updateState.release
         else -> null
     }
@@ -164,7 +159,7 @@ fun AppUpdateCard(
             ) {
                 OutlinedButton(
                     onClick = onCheckUpdates,
-                    enabled = !isChecking && updateState !is AppUpdateState.Downloading,
+                    enabled = !isChecking,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, EspressoBorder),
                     modifier = Modifier
@@ -196,9 +191,13 @@ fun AppUpdateCard(
                             .heightIn(min = 48.dp)
                             .testTag("open_update_dialog_button")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.update_download_install))
+                        Text(stringResource(R.string.update_open_release_page))
                     }
                 }
             }
@@ -211,10 +210,8 @@ fun AppUpdateDialog(
     currentVersionLabel: String,
     updateState: AppUpdateState,
     onDismiss: () -> Unit,
-    onStartDownload: (ReleaseInfo) -> Unit,
-    onCancelDownload: (ReleaseInfo) -> Unit,
-    onOpenPermissionSettings: () -> Unit,
-    onRetryInstall: () -> Unit
+    onOpenReleasePage: (ReleaseInfo) -> Unit,
+    onRetryCheck: () -> Unit
 ) {
     when (updateState) {
         is AppUpdateState.Available -> {
@@ -245,13 +242,18 @@ fun AppUpdateDialog(
                             style = DialInMonoStyle.copy(fontSize = 12.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (release.apkSizeBytes > 0L) {
+                        if (release.apkFileName.isNotBlank() && release.apkSizeBytes > 0L) {
                             Text(
                                 text = "${release.apkFileName} (${AppUpdateManager.formatBytes(release.apkSizeBytes)})",
                                 style = DialInMonoStyle.copy(fontSize = 12.sp),
                                 color = CopperLight
                             )
                         }
+                        Text(
+                            text = stringResource(R.string.update_browser_redirect_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = EspressoElevated,
@@ -280,14 +282,18 @@ fun AppUpdateDialog(
                 },
                 confirmButton = {
                     Button(
-                        onClick = { onStartDownload(release) },
+                        onClick = { onOpenReleasePage(release) },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("confirm_download_update_button")
+                            .testTag("confirm_open_release_button")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.update_download_install))
+                        Text(stringResource(R.string.update_open_release_page))
                     }
                 },
                 dismissButton = {
@@ -301,126 +307,6 @@ fun AppUpdateDialog(
             )
         }
 
-        is AppUpdateState.Downloading -> {
-            AlertDialog(
-                onDismissRequest = {},
-                containerColor = EspressoSurface,
-                title = {
-                    Text(
-                        text = stringResource(R.string.update_downloading_title),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = updateState.release.tagName,
-                            style = DialInMonoStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                            color = CopperLight
-                        )
-                        val pct = updateState.progressPercent
-                        if (pct != null) {
-                            LinearProgressIndicator(
-                                progress = { pct / 100f },
-                                color = CopperLight,
-                                trackColor = EspressoElevated,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                text = "$pct% · " + stringResource(
-                                    R.string.update_downloading_progress,
-                                    AppUpdateManager.formatBytes(updateState.downloadedBytes),
-                                    AppUpdateManager.formatBytes(updateState.totalBytes)
-                                ),
-                                style = DialInMonoStyle.copy(fontSize = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                color = CopperLight,
-                                trackColor = EspressoElevated,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.update_downloading_indeterminate,
-                                    AppUpdateManager.formatBytes(updateState.downloadedBytes)
-                                ),
-                                style = DialInMonoStyle.copy(fontSize = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(
-                        onClick = { onCancelDownload(updateState.release) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.action_cancel), color = TerracottaWarn)
-                    }
-                }
-            )
-        }
-
-        is AppUpdateState.NeedsInstallPermission -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                containerColor = EspressoSurface,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = GoldSweetSpot
-                    )
-                },
-                title = { Text(stringResource(R.string.update_permission_title)) },
-                text = { Text(stringResource(R.string.update_permission_desc)) },
-                confirmButton = {
-                    Button(
-                        onClick = onOpenPermissionSettings,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.update_permission_open_settings))
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                }
-            )
-        }
-
-        is AppUpdateState.ReadyToInstall -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                containerColor = EspressoSurface,
-                title = { Text(stringResource(R.string.update_available_title, updateState.release.tagName)) },
-                text = { Text(stringResource(R.string.update_install_now)) },
-                confirmButton = {
-                    Button(
-                        onClick = onRetryInstall,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.update_install_now))
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.action_close))
-                    }
-                }
-            )
-        }
-
         is AppUpdateState.Error -> {
             val rel = updateState.release
             AlertDialog(
@@ -429,13 +315,17 @@ fun AppUpdateDialog(
                 title = { Text(stringResource(R.string.update_card_title)) },
                 text = { Text(updateState.message, color = TerracottaWarn) },
                 confirmButton = {
-                    if (rel != null) {
-                        Button(
-                            onClick = { onStartDownload(rel) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(stringResource(R.string.action_retry))
-                        }
+                    Button(
+                        onClick = {
+                            if (rel != null) onOpenReleasePage(rel) else onRetryCheck()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (rel != null) R.string.update_open_release_page else R.string.action_retry
+                            )
+                        )
                     }
                 },
                 dismissButton = {

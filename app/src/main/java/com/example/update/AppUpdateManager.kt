@@ -3,28 +3,24 @@ package com.example.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 data class ReleaseInfo(
     val tagName: String,
     val releaseName: String,
     val releaseNotes: String,
-    val apkDownloadUrl: String,
-    val apkFileName: String,
-    val apkSizeBytes: Long
+    val releaseUrl: String,
+    val apkFileName: String = "",
+    val apkSizeBytes: Long = 0L
 )
 
 sealed interface AppUpdateState {
@@ -33,20 +29,6 @@ sealed interface AppUpdateState {
     data object NotConfigured : AppUpdateState
     data class UpToDate(val currentVersionLabel: String) : AppUpdateState
     data class Available(val release: ReleaseInfo) : AppUpdateState
-    data class Downloading(
-        val release: ReleaseInfo,
-        val progressPercent: Int?,
-        val downloadedBytes: Long,
-        val totalBytes: Long
-    ) : AppUpdateState
-    data class NeedsInstallPermission(
-        val release: ReleaseInfo,
-        val apkFilePath: String
-    ) : AppUpdateState
-    data class ReadyToInstall(
-        val release: ReleaseInfo,
-        val apkFilePath: String
-    ) : AppUpdateState
     data class Error(
         val message: String,
         val release: ReleaseInfo? = null
@@ -128,7 +110,11 @@ object AppUpdateManager {
 
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
-    private const val MAX_REDIRECTS = 5
+
+    fun buildLatestReleasesWebUrl(repoSlug: String = BuildConfig.GITHUB_UPDATE_REPO): String {
+        val cleanSlug = repoSlug.trim().trim('/')
+        return "https://github.com/$cleanSlug/releases/latest"
+    }
 
     suspend fun checkLatestRelease(
         context: Context,
@@ -172,28 +158,23 @@ object AppUpdateManager {
                         return@withContext CheckUpdateResult.UpToDate(currentLabel)
                     }
 
+                    val htmlUrl = json.optString("html_url").trim()
+                        .takeIf { it.startsWith("https://") }
+                        ?: buildLatestReleasesWebUrl(repoSlug)
+
                     val assets = json.optJSONArray("assets")
-                    var apkUrl = ""
                     var apkName = ""
                     var apkSize = 0L
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
                             val asset = assets.optJSONObject(i) ?: continue
                             val name = asset.optString("name")
-                            val dlUrl = asset.optString("browser_download_url")
-                            if (name.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("https://")) {
-                                apkUrl = dlUrl
+                            if (name.endsWith(".apk", ignoreCase = true)) {
                                 apkName = name
                                 apkSize = asset.optLong("size", 0L)
                                 break
                             }
                         }
-                    }
-
-                    if (apkUrl.isEmpty()) {
-                        return@withContext CheckUpdateResult.Failure(
-                            context.getString(R.string.update_error_no_apk, tagName)
-                        )
                     }
 
                     val releaseName = json.optString("name").trim().ifBlank { tagName }
@@ -203,7 +184,7 @@ object AppUpdateManager {
                             tagName = tagName,
                             releaseName = releaseName,
                             releaseNotes = releaseNotes,
-                            apkDownloadUrl = apkUrl,
+                            releaseUrl = htmlUrl,
                             apkFileName = apkName,
                             apkSizeBytes = apkSize
                         )
@@ -227,130 +208,11 @@ object AppUpdateManager {
         }
     }
 
-    suspend fun downloadApk(
-        context: Context,
-        release: ReleaseInfo,
-        onProgress: (downloadedBytes: Long, totalBytes: Long, percent: Int?) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        updatesDir.listFiles()?.forEach { old ->
-            runCatching { old.delete() }
-        }
-
-        val safeName = release.apkFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .ifBlank { "dialin-update.apk" }
-        val tempFile = File(updatesDir, "$safeName.part")
-        val targetFile = File(updatesDir, safeName)
-
-        var connection: HttpURLConnection? = null
-        try {
-            var currentUrl = release.apkDownloadUrl
-            var redirectCount = 0
-            while (true) {
-                coroutineContext.ensureActive()
-                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    setRequestProperty("User-Agent", "DialIn-Android/${BuildConfig.VERSION_NAME}")
-                }
-                connection = conn
-                val status = conn.responseCode
-                if (status in 300..399) {
-                    val location = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (location.isNullOrBlank() || redirectCount >= MAX_REDIRECTS) {
-                        error("Redirect error ($status)")
-                    }
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    redirectCount++
-                    continue
-                }
-                if (status != HttpURLConnection.HTTP_OK) {
-                    error("HTTP $status")
-                }
-                break
-            }
-
-            val activeConn = connection ?: error("Missing HTTP connection")
-            val contentLength = activeConn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
-            var downloaded = 0L
-            var lastReportedPct = -1
-            var lastReportTime = 0L
-
-            activeConn.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-
-                        val pct = if (contentLength > 0L) {
-                            ((downloaded * 100) / contentLength).toInt().coerceIn(0, 100)
-                        } else null
-                        val now = System.currentTimeMillis()
-                        if (pct != lastReportedPct || now - lastReportTime >= 150L) {
-                            lastReportedPct = pct ?: -1
-                            lastReportTime = now
-                            onProgress(downloaded, contentLength, pct)
-                        }
-                    }
-                    output.flush()
-                }
-            }
-
-            if (targetFile.exists()) targetFile.delete()
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
-            }
-            onProgress(downloaded, contentLength, 100)
-            Result.success(targetFile)
-        } catch (e: Exception) {
-            runCatching { tempFile.delete() }
-            coroutineContext.ensureActive()
-            Result.failure(e)
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    fun canInstallPackages(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.packageManager.canRequestPackageInstalls()
-        } else {
-            true
-        }
-    }
-
-    fun openInstallPermissionSettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }
-    }
-
-    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
-        if (!apkFile.exists()) return false
+    fun openReleasePage(context: Context, releaseUrl: String): Boolean {
+        val safeUrl = releaseUrl.trim().takeIf { it.startsWith("https://") } ?: return false
         return try {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)
             true
@@ -362,6 +224,6 @@ object AppUpdateManager {
     fun formatBytes(bytes: Long): String {
         if (bytes <= 0L) return "0 MB"
         val mb = bytes / (1024.0 * 1024.0)
-        return String.format(java.util.Locale.US, "%.1f MB", mb)
+        return String.format(Locale.US, "%.1f MB", mb)
     }
 }
