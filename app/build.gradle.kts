@@ -16,13 +16,13 @@ android {
     applicationId = "com.aistudio.dialin.kfrtvq"
     minSdk = 24
     targetSdk = 37
-    val baseVersionCode = 6
+    val baseVersionCode = 7
     val ciBuildNumber =
       (project.findProperty("CI_BUILD_NUMBER") as? String)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val ciVersionCode =
       (project.findProperty("CI_VERSION_CODE") as? String)?.toIntOrNull()
     versionCode = ciVersionCode?.coerceAtLeast(baseVersionCode) ?: baseVersionCode
-    versionName = "6.0"
+    versionName = "7.0"
 
     // GitHub Releases güncelleme kontrolü için repo adresi ("kullanici/repo").
     // Varsayılan adres ridvankuntug/DialIn olarak ayarlıdır; fork'larda CI veya Gradle parametresiyle değişir.
