@@ -21,11 +21,11 @@ jobs:
       - name: Depoyu indir
         uses: actions/checkout@v4
 
-      - name: JDK 17 kur
+      - name: JDK 21 kur
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Gradle önbelleğini ve çalıştırma iznini hazırla
         uses: gradle/actions/setup-gradle@v4

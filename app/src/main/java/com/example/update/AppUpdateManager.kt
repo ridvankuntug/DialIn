@@ -273,7 +273,7 @@ object AppUpdateManager {
                 break
             }
 
-            val activeConn = connection!!
+            val activeConn = connection ?: error("Missing HTTP connection")
             val contentLength = activeConn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
             var downloaded = 0L
             var lastReportedPct = -1
