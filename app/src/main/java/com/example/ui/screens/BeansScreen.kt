@@ -1,0 +1,804 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.DialInEngine
+import com.example.data.model.Bean
+import com.example.data.model.BrewLog
+import com.example.data.model.BrewMethod
+import com.example.data.model.BrewStation
+import com.example.data.model.PerkUpFlavorCatalog
+import com.example.ui.components.StatusPill
+import com.example.ui.components.TastingNoteReadOnlyPills
+import com.example.ui.components.TastingNoteSelector
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberResting
+import com.example.ui.theme.CopperContainer
+import com.example.ui.theme.CopperLight
+import com.example.ui.theme.DialInMonoStyle
+import com.example.ui.theme.EspressoBorder
+import com.example.ui.theme.EspressoElevated
+import com.example.ui.theme.EspressoSurface
+import com.example.ui.theme.GoldContainer
+import com.example.ui.theme.GoldSweetSpot
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageReady
+import com.example.ui.theme.TerracottaContainer
+import com.example.ui.theme.TerracottaWarn
+
+@Composable
+fun BeansScreen(
+    beans: List<Bean>,
+    stations: List<BrewStation>,
+    brewLogs: List<BrewLog>,
+    activeStation: BrewStation?,
+    onSaveBean: (
+        existingId: String?,
+        name: String,
+        roaster: String,
+        method: BrewMethod,
+        stationId: String?,
+        roastDate: String,
+        initialWeightG: Double,
+        degassingDays: Int,
+        expectedNotes: List<String>,
+        region: String,
+        variety: String,
+        process: String,
+        altitude: String
+    ) -> Unit,
+    onRestockBean: (beanId: String, addedG: Double, newRoastDate: String) -> Unit,
+    onUnpinSweetSpot: (BrewLog) -> Unit
+) {
+    var methodFilter by remember { mutableStateOf<BrewMethod?>(null) }
+    var editingBean by remember { mutableStateOf<Bean?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var restockingBean by remember { mutableStateOf<Bean?>(null) }
+    var detailBean by remember { mutableStateOf<Bean?>(null) }
+
+    val sortedEspresso = remember(beans) {
+        beans.filter { it.methodEnum() == BrewMethod.ESPRESSO }
+            .sortedWith(compareBy<Bean> { it.isEmpty() }.thenByDescending { it.remainingWeightG })
+    }
+    val sortedFilter = remember(beans) {
+        beans.filter { it.methodEnum() == BrewMethod.FILTER }
+            .sortedWith(compareBy<Bean> { it.isEmpty() }.thenByDescending { it.remainingWeightG })
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.beans_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Button(
+                    onClick = { showCreateDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("add_bean_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.beans_add))
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = methodFilter == null,
+                    onClick = { methodFilter = null },
+                    label = { Text(stringResource(R.string.beans_filter_all)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CopperContainer,
+                        selectedLabelColor = CopperLight
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                BrewMethod.entries.forEach { method ->
+                    FilterChip(
+                        selected = methodFilter == method,
+                        onClick = { methodFilter = method },
+                        label = { Text(stringResource(method.labelRes)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CopperContainer,
+                            selectedLabelColor = CopperLight
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+        }
+
+        if (beans.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = EspressoSurface,
+                    border = BorderStroke(1.dp, EspressoBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_empty_beans_1797771596260),
+                            contentDescription = stringResource(R.string.beans_empty_title),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        )
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.beans_empty_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.beans_empty_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            if (methodFilter == null || methodFilter == BrewMethod.ESPRESSO) {
+                if (sortedEspresso.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.beans_section_espresso),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CopperLight,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(sortedEspresso, key = { it.id }) { bean ->
+                        BeanCard(
+                            bean = bean,
+                            stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
+                            hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
+                            onOpenDetail = { detailBean = bean },
+                            onRestock = { restockingBean = bean },
+                            onEdit = { editingBean = bean }
+                        )
+                    }
+                }
+            }
+
+            if (methodFilter == null || methodFilter == BrewMethod.FILTER) {
+                if (sortedFilter.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.beans_section_filter),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CopperLight,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    items(sortedFilter, key = { it.id }) { bean ->
+                        BeanCard(
+                            bean = bean,
+                            stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
+                            hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
+                            onOpenDetail = { detailBean = bean },
+                            onRestock = { restockingBean = bean },
+                            onEdit = { editingBean = bean }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.beans_never_deleted_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+            )
+        }
+    }
+
+    // Detail Sheet
+    detailBean?.let { selected ->
+        val fresh = beans.firstOrNull { it.id == selected.id } ?: selected
+        BeanDetailSheet(
+            bean = fresh,
+            logs = brewLogs,
+            onDismiss = { detailBean = null },
+            onRestock = { restockingBean = fresh },
+            onEdit = { editingBean = fresh },
+            onUnpinSweetSpot = onUnpinSweetSpot
+        )
+    }
+
+    // Create / Edit Dialog
+    if (showCreateDialog || editingBean != null) {
+        BeanFormDialog(
+            existing = editingBean,
+            stations = stations,
+            defaultMethod = activeStation?.methodEnum() ?: BrewMethod.ESPRESSO,
+            defaultStationId = activeStation?.id,
+            onDismiss = {
+                showCreateDialog = false
+                editingBean = null
+            },
+            onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+                onSaveBean(
+                    editingBean?.id,
+                    name,
+                    roaster,
+                    method,
+                    stationId,
+                    roastDate,
+                    weight,
+                    degassing,
+                    notes,
+                    region,
+                    variety,
+                    process,
+                    altitude
+                )
+                showCreateDialog = false
+                editingBean = null
+            }
+        )
+    }
+
+    // Restock Dialog
+    restockingBean?.let { bean ->
+        RestockBeanDialog(
+            bean = bean,
+            onDismiss = { restockingBean = null },
+            onConfirm = { addedG, newDate ->
+                onRestockBean(bean.id, addedG, newDate)
+                restockingBean = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun BeanCard(
+    bean: Bean,
+    stationName: String?,
+    hasSweetSpot: Boolean,
+    onOpenDetail: () -> Unit,
+    onRestock: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val resting = remember(bean) { DialInEngine.calculateRestingStatus(bean) }
+    val progress = if (bean.initialWeightG > 0.0) {
+        (bean.remainingWeightG / bean.initialWeightG).toFloat().coerceIn(0f, 1f)
+    } else 0f
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (bean.isEmpty()) 0.62f else 1f)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenDetail)
+            .testTag("bean_card_${bean.id}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = EspressoSurface),
+        border = BorderStroke(1.dp, if (hasSweetSpot) GoldSweetSpot.copy(alpha = 0.45f) else EspressoBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = bean.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = buildString {
+                            append(bean.roaster)
+                            if (!stationName.isNullOrBlank()) append(" · $stationName")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (bean.hasOriginInfo()) {
+                        Text(
+                            text = bean.originSummary(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CopperLight
+                        )
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusPill(
+                        text = if (resting.isResting)
+                            stringResource(R.string.beans_status_resting, resting.daysLeft)
+                        else stringResource(R.string.beans_status_ready),
+                        containerColor = if (resting.isResting) AmberContainer else SageContainer,
+                        contentColor = if (resting.isResting) AmberResting else SageReady
+                    )
+                    if (hasSweetSpot) {
+                        StatusPill(
+                            text = "Sweet Spot",
+                            containerColor = GoldContainer,
+                            contentColor = GoldSweetSpot,
+                            icon = Icons.Rounded.PushPin
+                        )
+                    }
+                }
+            }
+
+            // Remaining weight bar
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.beans_remaining_fmt,
+                            DialInEngine.formatNumber(bean.remainingWeightG)
+                        ),
+                        style = DialInMonoStyle.copy(fontSize = 13.sp),
+                        color = when {
+                            bean.isEmpty() -> TerracottaWarn
+                            bean.isLowStock() -> AmberResting
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (bean.isEmpty()) {
+                            StatusPill(
+                                text = stringResource(R.string.beans_status_empty),
+                                containerColor = TerracottaContainer,
+                                contentColor = TerracottaWarn
+                            )
+                        } else if (bean.isLowStock()) {
+                            StatusPill(
+                                text = stringResource(R.string.beans_status_low),
+                                containerColor = AmberContainer,
+                                contentColor = AmberResting
+                            )
+                        }
+                        if (bean.restockCount > 0) {
+                            Text(
+                                text = stringResource(R.string.beans_restock_count_badge, bean.restockCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = when {
+                        bean.isEmpty() -> TerracottaWarn
+                        bean.isLowStock() -> AmberResting
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    trackColor = EspressoElevated
+                )
+            }
+
+            TastingNoteReadOnlyPills(notes = bean.expectedTastingNotes)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRestock,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("restock_bean_${bean.id}")
+                ) {
+                    Text(
+                        text = stringResource(R.string.beans_restock_action),
+                        color = CopperLight,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                OutlinedButton(
+                    onClick = onEdit,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EspressoBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.beans_edit_action),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BeanFormDialog(
+    existing: Bean?,
+    stations: List<BrewStation>,
+    defaultMethod: BrewMethod,
+    defaultStationId: String?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String) -> Unit
+) {
+    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
+    var roaster by remember(existing) { mutableStateOf(existing?.roaster.orEmpty()) }
+    var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: defaultMethod) }
+    var stationId by remember(existing) { mutableStateOf(existing?.stationId ?: defaultStationId) }
+    var roastDate by remember(existing) { mutableStateOf(existing?.roastDate ?: DialInEngine.todayIso()) }
+    var weightText by remember(existing) {
+        mutableStateOf(DialInEngine.formatNumber(existing?.initialWeightG ?: 250.0))
+    }
+    var degassingText by remember(existing) { mutableStateOf((existing?.degassingDays ?: 4).toString()) }
+    var region by remember(existing) { mutableStateOf(existing?.region.orEmpty()) }
+    var variety by remember(existing) { mutableStateOf(existing?.variety.orEmpty()) }
+    var process by remember(existing) { mutableStateOf(existing?.process.orEmpty()) }
+    var altitude by remember(existing) { mutableStateOf(existing?.altitude.orEmpty()) }
+    var notes by remember(existing) { mutableStateOf(existing?.expectedTastingNotes?.toSet() ?: emptySet()) }
+
+    val matchingStations = stations.filter { it.methodEnum() == method }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = EspressoSurface,
+        title = {
+            Text(stringResource(if (existing == null) R.string.beans_add else R.string.beans_edit_action))
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(80) },
+                    label = { Text(stringResource(R.string.beans_form_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = roaster,
+                    onValueChange = { roaster = it.take(80) },
+                    label = { Text(stringResource(R.string.beans_form_roaster)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = stringResource(R.string.beans_form_method),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrewMethod.entries.forEach { m ->
+                        FilterChip(
+                            selected = method == m,
+                            onClick = {
+                                method = m
+                                if (stations.none { it.id == stationId && it.methodEnum() == m }) stationId = null
+                            },
+                            label = { Text(stringResource(m.labelRes)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CopperContainer,
+                                selectedLabelColor = CopperLight
+                            )
+                        )
+                    }
+                }
+                if (matchingStations.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.beans_form_station),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = stationId.isNullOrBlank(),
+                            onClick = { stationId = null },
+                            label = { Text(stringResource(R.string.beans_form_station_none)) }
+                        )
+                        matchingStations.take(2).forEach { st ->
+                            FilterChip(
+                                selected = stationId == st.id,
+                                onClick = { stationId = st.id },
+                                label = { Text(st.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                // Origin & Process Metadata
+                Text(
+                    text = stringResource(R.string.beans_origin_section_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CopperLight,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = region,
+                        onValueChange = { region = it.take(80) },
+                        label = { Text(stringResource(R.string.beans_form_region)) },
+                        placeholder = { Text(stringResource(R.string.beans_form_region_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bean_region_input")
+                    )
+                    OutlinedTextField(
+                        value = variety,
+                        onValueChange = { variety = it.take(80) },
+                        label = { Text(stringResource(R.string.beans_form_variety)) },
+                        placeholder = { Text(stringResource(R.string.beans_form_variety_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bean_variety_input")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = process,
+                        onValueChange = { process = it.take(80) },
+                        label = { Text(stringResource(R.string.beans_form_process)) },
+                        placeholder = { Text(stringResource(R.string.beans_form_process_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bean_process_input")
+                    )
+                    OutlinedTextField(
+                        value = altitude,
+                        onValueChange = { altitude = it.take(40) },
+                        label = { Text(stringResource(R.string.beans_form_altitude)) },
+                        placeholder = { Text(stringResource(R.string.beans_form_altitude_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bean_altitude_input")
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PerkUpFlavorCatalog.processSuggestions.forEach { preset ->
+                        FilterChip(
+                            selected = process.equals(preset, ignoreCase = true),
+                            onClick = { process = if (process == preset) "" else preset },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CopperContainer,
+                                selectedLabelColor = CopperLight
+                            )
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = roastDate,
+                    onValueChange = { roastDate = it.take(10) },
+                    label = { Text(stringResource(R.string.beans_form_roast_date)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (existing == null) {
+                        OutlinedTextField(
+                            value = weightText,
+                            onValueChange = { weightText = DialInEngine.sanitizeDecimalInput(it).take(8) },
+                            label = { Text(stringResource(R.string.beans_form_weight)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = degassingText,
+                        onValueChange = { degassingText = it.filter(Char::isDigit).take(2) },
+                        label = { Text(stringResource(R.string.beans_form_degassing)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.beans_form_expected_notes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TastingNoteSelector(
+                    selectedNotes = notes,
+                    maxSelection = PerkUpFlavorCatalog.MAX_SELECTED_NOTES,
+                    onToggle = { note ->
+                        notes = if (note in notes) notes - note
+                        else (notes + note).take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES).toSet()
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name,
+                        roaster,
+                        method,
+                        stationId,
+                        roastDate,
+                        DialInEngine.parseDecimalInput(weightText) ?: 250.0,
+                        degassingText.toIntOrNull() ?: 4,
+                        notes.toList(),
+                        region,
+                        variety,
+                        process,
+                        altitude
+                    )
+                },
+                enabled = name.isNotBlank() && roaster.isNotBlank()
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun RestockBeanDialog(
+    bean: Bean,
+    onDismiss: () -> Unit,
+    onConfirm: (Double, String) -> Unit
+) {
+    var addedText by remember { mutableStateOf("250") }
+    var newDate by remember { mutableStateOf(DialInEngine.todayIso()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = EspressoSurface,
+        title = { Text(stringResource(R.string.beans_restock_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = bean.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = CopperLight
+                )
+                OutlinedTextField(
+                    value = addedText,
+                    onValueChange = { addedText = DialInEngine.sanitizeDecimalInput(it).take(8) },
+                    label = { Text(stringResource(R.string.beans_restock_weight_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newDate,
+                    onValueChange = { newDate = it.take(10) },
+                    label = { Text(stringResource(R.string.beans_restock_roast_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(DialInEngine.parseDecimalInput(addedText) ?: 250.0, newDate) },
+                enabled = (DialInEngine.parseDecimalInput(addedText) ?: 0.0) > 0.0
+            ) {
+                Text(stringResource(R.string.beans_restock_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}

@@ -1,0 +1,166 @@
+name: DialIn Android CI & APK Release
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Test, APK Derle ve Yayınla
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle önbelleğini ve çalıştırma iznini hazırla
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: gradlew çalıştırma izni ver
+        run: chmod +x gradlew
+
+      - name: Firebase yapılandırmasını GitHub Secrets'tan yükle
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+          FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
+          FIREBASE_APPLET_CONFIG_XML_B64: ${{ secrets.FIREBASE_APPLET_CONFIG_XML_B64 }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -e
+
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "::warning::GOOGLE_SERVICES_JSON secret tanımlı değil; PR kontrolü için örnek şablon kullanılıyor."
+            cp app/google-services.json.example app/google-services.json
+          else
+            echo "::error::GOOGLE_SERVICES_JSON veya GOOGLE_SERVICES_JSON_B64 GitHub Secret'ı tanımlanmalıdır."
+            exit 1
+          fi
+
+          if [ -n "$FIREBASE_APPLET_CONFIG_XML_B64" ]; then
+            echo "$FIREBASE_APPLET_CONFIG_XML_B64" | base64 -d > app/src/main/res/values/firebase_applet_config.xml
+          elif [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
+            printf '%s\n' "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "::warning::FIREBASE_APPLET_CONFIG_XML secret tanımlı değil; PR kontrolü için örnek şablon kullanılıyor."
+            cp app/firebase_applet_config.xml.example app/src/main/res/values/firebase_applet_config.xml
+          else
+            echo "::error::FIREBASE_APPLET_CONFIG_XML veya FIREBASE_APPLET_CONFIG_XML_B64 GitHub Secret'ı tanımlanmalıdır."
+            exit 1
+          fi
+
+      - name: İmzalama anahtarını (Keystore) hazırla
+        id: signing
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+          else
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ -n "$RELEASE_KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$RELEASE_KEYSTORE_B64" | base64 -d > release-keystore.jks
+            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/release-keystore.jks" >> "$GITHUB_ENV"
+          else
+            echo "::notice::Release keystore secret'ları tanımlı değil; APK debug imzası ile oluşturulacak."
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sürüm bilgisini çıkar
+        id: version
+        run: |
+          BASE_NAME=$(grep -m1 'versionName =' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          BASE_CODE=$(grep -m1 'baseVersionCode =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          CI_BUILD_NUMBER="${{ github.run_number }}"
+          CI_VERSION_CODE=$((BASE_CODE + CI_BUILD_NUMBER))
+          TAG_NAME="v${BASE_NAME}-b${CI_BUILD_NUMBER}"
+          echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ci_build_number=${CI_BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "ci_version_code=${CI_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Birim testlerini çalıştır
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Release APK derle (imza anahtarı varsa)
+        if: github.event_name != 'pull_request' && steps.signing.outputs.has_release_signing == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon \
+            -PGITHUB_UPDATE_REPO="${{ github.repository }}" \
+            -PCI_BUILD_NUMBER="${{ steps.version.outputs.ci_build_number }}" \
+            -PCI_VERSION_CODE="${{ steps.version.outputs.ci_version_code }}"
+
+      - name: Debug APK derle (PR veya release anahtarı yoksa)
+        if: github.event_name == 'pull_request' || steps.signing.outputs.has_release_signing != 'true'
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon \
+            -PGITHUB_UPDATE_REPO="${{ github.repository }}" \
+            -PCI_BUILD_NUMBER="${{ steps.version.outputs.ci_build_number }}" \
+            -PCI_VERSION_CODE="${{ steps.version.outputs.ci_version_code }}"
+
+      - name: APK dosyasını adlandır ve hazırla
+        id: package
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p release-artifacts
+          TAG="${{ steps.version.outputs.tag_name }}"
+          if [ "${{ steps.signing.outputs.has_release_signing }}" = "true" ]; then
+            OUT_APK="release-artifacts/DialIn-${TAG}-release.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          else
+            OUT_APK="release-artifacts/DialIn-${TAG}-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          fi
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_APK"
+
+      - name: APK Artifact olarak yükle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DialIn-${{ steps.version.outputs.tag_name }}-apk
+          path: ${{ steps.package.outputs.apk_path }}
+          retention-days: 30
+
+      - name: GitHub Release oluştur ve APK ekle
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: DialIn ${{ steps.version.outputs.tag_name }}
+          generate_release_notes: true
+          make_latest: true
+          files: ${{ steps.package.outputs.apk_path }}

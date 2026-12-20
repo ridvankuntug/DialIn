@@ -1,0 +1,740 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.example.data.BlockedMemberException
+import com.example.data.DialInEngine
+import com.example.data.DialInRepository
+import com.example.data.DialInResult
+import com.example.data.InviteCodeNotFoundException
+import com.example.data.model.Bean
+import com.example.data.model.BrewLog
+import com.example.data.model.BrewMethod
+import com.example.data.model.BrewStation
+import com.example.data.model.GrindUnit
+import com.example.data.model.Household
+import com.example.data.model.HouseholdMember
+import com.example.data.model.TastingNote
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class MainTab {
+    LOG, BEANS, STATIONS, HISTORY, HOUSEHOLD
+}
+
+data class LastSavedFeedback(
+    val logId: String,
+    val beanId: String,
+    val recommendation: DialInResult,
+    val doseG: Double,
+    val isPinned: Boolean = false,
+    val maintenanceDueCount: Int? = null,
+    val maintenanceThreshold: Int? = null
+)
+
+data class PendingHouseholdCreation(
+    val name: String,
+    val isWaitingOverlayVisible: Boolean,
+    val errorMessage: String? = null
+)
+
+enum class BusyAction {
+    NONE,
+    CREATING_HOUSEHOLD,
+    JOINING_HOUSEHOLD,
+    DELETING_HOUSEHOLD,
+    ROTATING_CODE,
+    SAVING_STATION,
+    RESETTING_MAINTENANCE,
+    SAVING_BEAN,
+    RESTOCKING_BEAN,
+    SAVING_BREW,
+    UPDATING_BREW,
+    DELETING_BREW
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DialInViewModel(
+    val userId: String,
+    private val repository: DialInRepository
+) : ViewModel() {
+
+    private val _selectedTab = MutableStateFlow(MainTab.LOG)
+    val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _activeStationId = MutableStateFlow<String?>(null)
+    val activeStationId: StateFlow<String?> = _activeStationId.asStateFlow()
+
+    private val _selectedBeanId = MutableStateFlow<String?>(null)
+    val selectedBeanId: StateFlow<String?> = _selectedBeanId.asStateFlow()
+
+    private val _showSetupWizard = MutableStateFlow(false)
+    val showSetupWizard: StateFlow<Boolean> = _showSetupWizard.asStateFlow()
+
+    private val _wizardStep = MutableStateFlow(1)
+    val wizardStep: StateFlow<Int> = _wizardStep.asStateFlow()
+
+    private val _wizardCreatedMethod = MutableStateFlow(BrewMethod.ESPRESSO)
+    val wizardCreatedMethod: StateFlow<BrewMethod> = _wizardCreatedMethod.asStateFlow()
+
+    private val _wizardCreatedStationId = MutableStateFlow<String?>(null)
+    val wizardCreatedStationId: StateFlow<String?> = _wizardCreatedStationId.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _busyAction = MutableStateFlow(BusyAction.NONE)
+    val busyAction: StateFlow<BusyAction> = _busyAction.asStateFlow()
+
+    private val _pendingCreation = MutableStateFlow<PendingHouseholdCreation?>(null)
+    val pendingCreation: StateFlow<PendingHouseholdCreation?> = _pendingCreation.asStateFlow()
+
+    private val _optimisticHousehold = MutableStateFlow<Household?>(null)
+    val optimisticHousehold: StateFlow<Household?> = _optimisticHousehold.asStateFlow()
+
+    private val _lastSavedFeedback = MutableStateFlow<LastSavedFeedback?>(null)
+    val lastSavedFeedback: StateFlow<LastSavedFeedback?> = _lastSavedFeedback.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _profileState = repository.observeUserProfile()
+        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+        .unwrapFirestoreError("Profil yüklenemedi.")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    val profileState: StateFlow<UiState<UserProfile?>> = _profileState
+
+    val myHouseholdsState: StateFlow<UiState<List<Household>>> = repository.observeMyHouseholds()
+        .map<List<Household>, UiState<List<Household>>> { UiState.Success(it) }
+        .unwrapFirestoreError("Ev listesi yüklenemedi.")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val activeHouseholdId: StateFlow<String?> = _profileState
+        .map { state ->
+            (state as? UiState.Success)?.data?.activeHouseholdId?.takeIf { it.isNotBlank() }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val effectiveHouseholdId: StateFlow<String?> = combine(
+        activeHouseholdId,
+        _optimisticHousehold
+    ) { serverHid, opt ->
+        opt?.id ?: serverHid
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val householdState: StateFlow<UiState<Household?>> = effectiveHouseholdId
+        .flatMapLatest { hid ->
+            if (hid.isNullOrBlank()) flowOf(UiState.Success(null))
+            else repository.observeHousehold(hid)
+                .map<Household?, UiState<Household?>> { serverHouse ->
+                    if (serverHouse != null && serverHouse.id == _optimisticHousehold.value?.id && activeHouseholdId.value == serverHouse.id) {
+                        _optimisticHousehold.value = null
+                    }
+                    UiState.Success(serverHouse)
+                }
+                .onStart { emit(UiState.Loading) }
+                .unwrapFirestoreError("Ortak ev yüklenemedi.")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val membersState: StateFlow<List<HouseholdMember>> = effectiveHouseholdId
+        .flatMapLatest { hid ->
+            if (hid.isNullOrBlank()) flowOf(emptyList())
+            else repository.observeMembers(hid)
+                .catch { error ->
+                    val fsErr = findFirestoreException(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val stationsState: StateFlow<UiState<List<BrewStation>>> = effectiveHouseholdId
+        .flatMapLatest { hid ->
+            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else repository.observeStations(hid)
+                .map<List<BrewStation>, UiState<List<BrewStation>>> { list ->
+                    if (_activeStationId.value == null || list.none { it.id == _activeStationId.value }) {
+                        _activeStationId.value = list.firstOrNull()?.id
+                    }
+                    UiState.Success(list)
+                }
+                .onStart { emit(UiState.Loading) }
+                .unwrapFirestoreError("İstasyonlar yüklenemedi.")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val beansState: StateFlow<UiState<List<Bean>>> = effectiveHouseholdId
+        .flatMapLatest { hid ->
+            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else repository.observeBeans(hid)
+                .map<List<Bean>, UiState<List<Bean>>> { list ->
+                    if (_selectedBeanId.value == null || list.none { it.id == _selectedBeanId.value }) {
+                        _selectedBeanId.value = list.firstOrNull { !it.isEmpty() }?.id ?: list.firstOrNull()?.id
+                    }
+                    UiState.Success(list)
+                }
+                .onStart { emit(UiState.Loading) }
+                .unwrapFirestoreError("Çekirdekler yüklenemedi.")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val brewLogsState: StateFlow<UiState<List<BrewLog>>> = effectiveHouseholdId
+        .flatMapLatest { hid ->
+            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else repository.observeBrewLogs(hid)
+                .map<List<BrewLog>, UiState<List<BrewLog>>> { UiState.Success(it) }
+                .onStart { emit(UiState.Loading) }
+                .unwrapFirestoreError("Geçmiş kayıtlar yüklenemedi.")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserProfile()
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _selectedTab.value = tab
+    }
+
+    fun selectActiveStation(stationId: String) {
+        _activeStationId.value = stationId
+    }
+
+    fun selectBean(beanId: String) {
+        _selectedBeanId.value = beanId
+    }
+
+    fun dismissLastSavedFeedback() {
+        _lastSavedFeedback.value = null
+    }
+
+    fun emitMessage(message: String) {
+        _snackbarEvents.tryEmit(message)
+    }
+
+    fun skipSetupWizard() {
+        _showSetupWizard.value = false
+    }
+
+    fun continueCreationInBackground() {
+        _pendingCreation.value = _pendingCreation.value?.copy(isWaitingOverlayVisible = false)
+    }
+
+    fun dismissCreationError() {
+        _pendingCreation.value = null
+    }
+
+    fun selectHousehold(context: Context, householdId: String) {
+        val cachedHouse = (myHouseholdsState.value as? UiState.Success)?.data?.firstOrNull { it.id == householdId }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.JOINING_HOUSEHOLD
+            if (cachedHouse != null) {
+                _optimisticHousehold.value = cachedHouse
+            }
+            val res = repository.switchToHousehold(householdId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                _activeStationId.value = null
+                _selectedBeanId.value = null
+                _showSetupWizard.value = false
+                _selectedTab.value = MainTab.LOG
+            }.onFailure {
+                _optimisticHousehold.value = null
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun createHousehold(context: Context, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.length < 2) {
+            emitMessage(context.getString(R.string.gate_error_name_required))
+            return
+        }
+        if (_pendingCreation.value != null && _pendingCreation.value?.errorMessage == null) {
+            // Already creating a household
+            return
+        }
+        viewModelScope.launch {
+            _pendingCreation.value = PendingHouseholdCreation(
+                name = trimmed,
+                isWaitingOverlayVisible = true,
+                errorMessage = null
+            )
+            _isBusy.value = true
+            _busyAction.value = BusyAction.CREATING_HOUSEHOLD
+            val result = repository.createHousehold(trimmed)
+            val stillWaiting = _pendingCreation.value?.isWaitingOverlayVisible == true
+            result.onSuccess { created ->
+                if (stillWaiting) {
+                    // Show Setup Wizard immediately (0ms gap) while syncing activeHouseholdId on profile
+                    _optimisticHousehold.value = created
+                    _activeStationId.value = null
+                    _selectedBeanId.value = null
+                    _wizardStep.value = 1
+                    _wizardCreatedStationId.value = null
+                    _showSetupWizard.value = true
+                    _pendingCreation.value = null
+
+                    val switchRes = repository.switchToHousehold(created.id)
+                    _isBusy.value = false
+                    _busyAction.value = BusyAction.NONE
+                    switchRes.onFailure {
+                        emitMessage(context.getString(R.string.gate_creating_ready, created.name))
+                    }
+                } else {
+                    _isBusy.value = false
+                    _busyAction.value = BusyAction.NONE
+                    _pendingCreation.value = null
+                    emitMessage(context.getString(R.string.gate_creating_ready, created.name))
+                }
+            }.onFailure {
+                _isBusy.value = false
+                _busyAction.value = BusyAction.NONE
+                val msg = context.getString(R.string.gate_creating_failed)
+                _pendingCreation.value = PendingHouseholdCreation(
+                    name = trimmed,
+                    isWaitingOverlayVisible = false,
+                    errorMessage = msg
+                )
+                emitMessage(msg)
+            }
+        }
+    }
+
+    fun joinHousehold(context: Context, rawCode: String, onJoined: () -> Unit = {}) {
+        val code = rawCode.trim().uppercase()
+        if (!Regex("^[A-Z0-9]{6}$").matches(code)) {
+            emitMessage(context.getString(R.string.gate_error_code_format))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.JOINING_HOUSEHOLD
+            val result = repository.joinHouseholdByCode(code)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            result.onSuccess {
+                _showSetupWizard.value = false
+                onJoined()
+            }.onFailure { err ->
+                when (err) {
+                    is InviteCodeNotFoundException -> emitMessage(context.getString(R.string.gate_error_code_not_found))
+                    is BlockedMemberException -> emitMessage(context.getString(R.string.gate_error_blocked))
+                    else -> emitMessage(context.getString(R.string.error_generic))
+                }
+            }
+        }
+    }
+
+    fun regenerateInviteCode(context: Context) {
+        val house = (householdState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.ROTATING_CODE
+            val res = repository.regenerateInviteCode(house)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.household_code_regenerated))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun blockMember(context: Context, targetUid: String) {
+        val house = (householdState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.blockMember(house, targetUid)
+            _isBusy.value = false
+            res.onFailure { emitMessage(context.getString(R.string.error_generic)) }
+        }
+    }
+
+    fun unblockMember(context: Context, targetUid: String) {
+        val house = (householdState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.unblockMember(house, targetUid)
+            _isBusy.value = false
+            res.onFailure { emitMessage(context.getString(R.string.error_generic)) }
+        }
+    }
+
+    fun leaveHousehold(context: Context) {
+        val house = (householdState.value as? UiState.Success)?.data ?: _optimisticHousehold.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.leaveHousehold(house)
+            _isBusy.value = false
+            res.onSuccess {
+                _optimisticHousehold.value = null
+                _activeStationId.value = null
+                _selectedBeanId.value = null
+                _showSetupWizard.value = false
+                _selectedTab.value = MainTab.LOG
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun deleteHousehold(context: Context, targetHousehold: Household? = null, onDeleted: () -> Unit = {}) {
+        val house = targetHousehold ?: (householdState.value as? UiState.Success)?.data ?: _optimisticHousehold.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.DELETING_HOUSEHOLD
+            val res = repository.deleteHousehold(house)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                if (effectiveHouseholdId.value == house.id || targetHousehold == null) {
+                    _optimisticHousehold.value = null
+                    _activeStationId.value = null
+                    _selectedBeanId.value = null
+                    _showSetupWizard.value = false
+                    _lastSavedFeedback.value = null
+                    _selectedTab.value = MainTab.LOG
+                }
+                emitMessage(context.getString(R.string.household_deleted_success))
+                onDeleted()
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun saveStation(
+        context: Context,
+        existingId: String? = null,
+        name: String,
+        method: BrewMethod,
+        machineName: String,
+        grinderName: String,
+        grindUnit: GrindUnit,
+        maintenanceThreshold: Int,
+        fromWizard: Boolean = false,
+        onSuccess: () -> Unit = {}
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        if (name.isBlank() || machineName.isBlank() || grinderName.isBlank()) {
+            emitMessage(context.getString(R.string.stations_validation_error))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.SAVING_STATION
+            val res = repository.saveStation(
+                householdId = hid,
+                existingId = existingId,
+                name = name,
+                method = method,
+                machineName = machineName,
+                grinderName = grinderName,
+                grindUnit = grindUnit,
+                maintenanceThreshold = maintenanceThreshold
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess { id ->
+                _activeStationId.value = id
+                if (fromWizard) {
+                    _wizardCreatedMethod.value = method
+                    _wizardCreatedStationId.value = id
+                    _wizardStep.value = 2
+                }
+                onSuccess()
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun resetMaintenance(context: Context, stationId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.RESETTING_MAINTENANCE
+            val res = repository.resetStationMaintenance(hid, stationId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.stations_maintenance_reset_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun saveBean(
+        context: Context,
+        existingId: String? = null,
+        name: String,
+        roaster: String,
+        method: BrewMethod,
+        stationId: String?,
+        roastDate: String,
+        initialWeightG: Double,
+        degassingDays: Int,
+        expectedTastingNotes: List<String>,
+        region: String = "",
+        variety: String = "",
+        process: String = "",
+        altitude: String = "",
+        fromWizard: Boolean = false,
+        onSuccess: () -> Unit = {}
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        if (name.isBlank() || roaster.isBlank() || !DialInEngine.isValidIsoDate(roastDate) || initialWeightG <= 0.0) {
+            emitMessage(context.getString(R.string.beans_validation_error))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.SAVING_BEAN
+            val res = repository.saveBean(
+                householdId = hid,
+                existingId = existingId,
+                name = name,
+                roaster = roaster,
+                method = method,
+                stationId = stationId,
+                roastDate = roastDate,
+                initialWeightG = initialWeightG,
+                degassingDays = degassingDays,
+                expectedTastingNotes = expectedTastingNotes,
+                region = region,
+                variety = variety,
+                process = process,
+                altitude = altitude
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess { id ->
+                _selectedBeanId.value = id
+                if (fromWizard) {
+                    _showSetupWizard.value = false
+                    _selectedTab.value = MainTab.LOG
+                }
+                onSuccess()
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun restockBean(context: Context, beanId: String, addedWeightG: Double, newRoastDate: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        if (addedWeightG <= 0.0 || !DialInEngine.isValidIsoDate(newRoastDate)) {
+            emitMessage(context.getString(R.string.beans_validation_error))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.RESTOCKING_BEAN
+            val res = repository.restockBean(hid, beanId, addedWeightG, newRoastDate)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.beans_restock_success, DialInEngine.formatNumber(addedWeightG)))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun logBrew(
+        context: Context,
+        station: BrewStation,
+        bean: Bean,
+        doseG: Double,
+        yieldG: Double,
+        timeSeconds: Int,
+        grindSetting: Double,
+        waterTempC: Double?,
+        tastingNotes: List<String>,
+        rating: Int,
+        notes: String
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        val coreNotes = tastingNotes.mapNotNull { TastingNote.fromKey(it) }
+        val recommendation = DialInEngine.evaluate(
+            context = context,
+            method = station.methodEnum(),
+            doseG = doseG,
+            yieldG = yieldG,
+            timeSeconds = timeSeconds,
+            tastingNotes = coreNotes,
+            rating = rating
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.SAVING_BREW
+            val res = repository.logBrewAtomic(
+                householdId = hid,
+                beanId = bean.id,
+                stationId = station.id,
+                doseG = doseG,
+                yieldG = yieldG,
+                timeSeconds = timeSeconds,
+                grindSetting = grindSetting,
+                waterTempC = waterTempC,
+                tastingNotes = tastingNotes,
+                rating = rating,
+                notes = notes,
+                recommendationKey = recommendation.key,
+                recommendation = recommendation.message
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess { logId ->
+                val newCount = station.shotCount + 1
+                val maintenanceDue = if (newCount >= station.maintenanceThreshold) newCount else null
+                _lastSavedFeedback.value = LastSavedFeedback(
+                    logId = logId,
+                    beanId = bean.id,
+                    recommendation = recommendation,
+                    doseG = doseG,
+                    isPinned = false,
+                    maintenanceDueCount = maintenanceDue,
+                    maintenanceThreshold = if (maintenanceDue != null) station.maintenanceThreshold else null
+                )
+                emitMessage(context.getString(R.string.log_stock_deducted, DialInEngine.formatNumber(doseG)))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun updateBrewLog(
+        context: Context,
+        log: BrewLog,
+        method: BrewMethod,
+        doseG: Double,
+        yieldG: Double,
+        timeSeconds: Int,
+        grindSetting: Double,
+        waterTempC: Double?,
+        tastingNotes: List<String>,
+        rating: Int,
+        notes: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        val coreNotes = tastingNotes.mapNotNull { TastingNote.fromKey(it) }
+        val rec = DialInEngine.evaluate(
+            context = context,
+            method = method,
+            doseG = doseG,
+            yieldG = yieldG,
+            timeSeconds = timeSeconds,
+            tastingNotes = coreNotes,
+            rating = rating
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.UPDATING_BREW
+            val res = repository.updateBrewLog(
+                householdId = hid,
+                logId = log.id,
+                doseG = doseG,
+                yieldG = yieldG,
+                timeSeconds = timeSeconds,
+                grindSetting = grindSetting,
+                waterTempC = waterTempC,
+                tastingNotes = tastingNotes,
+                rating = rating,
+                notes = notes,
+                recommendationKey = rec.key,
+                recommendation = rec.message
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess { onSuccess() }
+                .onFailure { emitMessage(context.getString(R.string.error_generic)) }
+        }
+    }
+
+    fun toggleSweetSpot(context: Context, beanId: String, logId: String, pin: Boolean) {
+        val hid = effectiveHouseholdId.value ?: return
+        val currentLogs = (brewLogsState.value as? UiState.Success)?.data ?: emptyList()
+        val pinnedIds = currentLogs.filter { it.beanId == beanId && it.isPinnedSweetSpot }.map { it.id }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleSweetSpot(hid, beanId, logId, pin, pinnedIds)
+            _isBusy.value = false
+            res.onSuccess {
+                if (_lastSavedFeedback.value?.logId == logId) {
+                    _lastSavedFeedback.value = _lastSavedFeedback.value?.copy(isPinned = pin)
+                }
+                if (pin) emitMessage(context.getString(R.string.log_sweet_spot_pinned))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun deleteBrewLog(context: Context, log: BrewLog, restoreStock: Boolean) {
+        val hid = effectiveHouseholdId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.DELETING_BREW
+            val res = repository.deleteBrewLog(hid, log, restoreStock)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                if (_lastSavedFeedback.value?.logId == log.id) {
+                    _lastSavedFeedback.value = null
+                }
+                emitMessage(
+                    context.getString(
+                        if (restoreStock) R.string.history_deleted_restored
+                        else R.string.history_deleted_only
+                    )
+                )
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    private fun <T> kotlinx.coroutines.flow.Flow<UiState<T>>.unwrapFirestoreError(
+        fallbackMessage: String
+    ): kotlinx.coroutines.flow.Flow<UiState<T>> = catch { error ->
+        val fsErr = findFirestoreException(error)
+        if (fsErr == null && error is CancellationException) throw error
+        emit(UiState.Error((fsErr ?: error).message ?: fallbackMessage))
+    }
+
+    private fun findFirestoreException(error: Throwable): FirebaseFirestoreException? =
+        generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+}

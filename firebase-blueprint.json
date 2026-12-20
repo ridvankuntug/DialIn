@@ -1,0 +1,130 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private user profile with PII isolated to owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Optional email address (PII)" },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL" },
+        "activeHouseholdId": { "type": "string", "description": "Active household document ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "6-character invite code lookup document preventing household enumeration.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "description": "Target household document ID" },
+        "householdName": { "type": "string", "description": "Target household display name" },
+        "createdBy": { "type": "string", "description": "Creator UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["householdId", "householdName", "createdBy", "createdAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Shared household coffee bar holding members, blocked users, and invite code.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Household name" },
+        "inviteCode": { "type": "string", "description": "6-character uppercase alphanumeric code" },
+        "memberIds": { "type": "array", "description": "Bounded list of current member UIDs" },
+        "blockedIds": { "type": "array", "description": "Bounded list of blocked UIDs" },
+        "ownerId": { "type": "string", "description": "Household admin UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "inviteCode", "memberIds", "blockedIds", "ownerId", "createdAt", "updatedAt"]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Non-PII public member card visible to fellow household members.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Member UID" },
+        "displayName": { "type": "string", "description": "Member display name" },
+        "photoUrl": { "type": "string", "description": "Optional photo URL" },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "displayName", "joinedAt"]
+    },
+    "BrewStation": {
+      "title": "BrewStation",
+      "description": "User-defined dynamic coffee equipment setup with maintenance tracking.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Station name" },
+        "method": { "type": "string", "enum": ["ESPRESSO", "FILTER"], "description": "Brew method" },
+        "machineName": { "type": "string", "description": "User-entered machine or brewer name" },
+        "grinderName": { "type": "string", "description": "User-entered grinder name" },
+        "grindUnit": { "type": "string", "enum": ["click", "step", "number", "micron"], "description": "Grind unit" },
+        "shotCount": { "type": "integer", "description": "Shots/brews since last cleaning" },
+        "maintenanceThreshold": { "type": "integer", "description": "Threshold before warning" },
+        "lastCleanedAt": { "type": "string", "format": "date-time", "description": "Optional last cleaning server timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "method", "machineName", "grinderName", "grindUnit", "shotCount", "maintenanceThreshold", "createdAt", "updatedAt"]
+    },
+    "Bean": {
+      "title": "Bean",
+      "description": "Shared coffee bean jar scoped by method/setup. Never deleted; restocked in place.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Bean name" },
+        "roaster": { "type": "string", "description": "Roaster name" },
+        "method": { "type": "string", "enum": ["ESPRESSO", "FILTER"], "description": "Target brew method" },
+        "stationId": { "type": "string", "description": "Optional linked station ID" },
+        "roastDate": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "initialWeightG": { "type": "number", "description": "Latest total/restocked bag weight in grams" },
+        "remainingWeightG": { "type": "number", "description": "Current remaining grams" },
+        "degassingDays": { "type": "integer", "description": "Resting days before ready" },
+        "expectedTastingNotes": { "type": "array", "description": "Expected tasting note keys" },
+        "restockCount": { "type": "integer", "description": "Number of times restocked" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "roaster", "method", "roastDate", "initialWeightG", "remainingWeightG", "degassingDays", "expectedTastingNotes", "restockCount", "createdAt", "updatedAt"]
+    },
+    "BrewLog": {
+      "title": "BrewLog",
+      "description": "Shared brew log entry authored by a household member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Author UID" },
+        "brewerName": { "type": "string", "description": "Author display name" },
+        "beanId": { "type": "string", "description": "Bean document ID" },
+        "stationId": { "type": "string", "description": "Station document ID" },
+        "isPinnedSweetSpot": { "type": "boolean", "description": "Pinned sweet spot flag" },
+        "doseG": { "type": "number", "description": "Coffee dose in grams" },
+        "yieldG": { "type": "number", "description": "Beverage yield in grams" },
+        "timeSeconds": { "type": "integer", "description": "Brew duration in seconds" },
+        "grindSetting": { "type": "number", "description": "Grind setting in station unit" },
+        "waterTempC": { "type": "number", "description": "Optional water temperature in Celsius" },
+        "tastingNotes": { "type": "array", "description": "Actual tasting note keys" },
+        "rating": { "type": "integer", "description": "1 to 5 score" },
+        "notes": { "type": "string", "description": "Short personal brew notes" },
+        "recommendationKey": { "type": "string", "description": "Localized recommendation key" },
+        "recommendation": { "type": "string", "description": "Generated Turkish recommendation text" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "brewerName", "beanId", "stationId", "isPinnedSweetSpot", "doseG", "yieldG", "timeSeconds", "grindSetting", "tastingNotes", "rating", "notes", "recommendationKey", "recommendation", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/User" }, "description": "Private user profile" },
+    "/inviteCodes/{code}": { "schema": { "$ref": "#/entities/InviteCode" }, "description": "6-char invite code index" },
+    "/households/{householdId}": { "schema": { "$ref": "#/entities/Household" }, "description": "Shared household" },
+    "/households/{householdId}/members/{uid}": { "schema": { "$ref": "#/entities/HouseholdMember" }, "description": "Household public members" },
+    "/households/{householdId}/stations/{stationId}": { "schema": { "$ref": "#/entities/BrewStation" }, "description": "Dynamic brew stations" },
+    "/households/{householdId}/beans/{beanId}": { "schema": { "$ref": "#/entities/Bean" }, "description": "Shared coffee beans" },
+    "/households/{householdId}/brewLogs/{logId}": { "schema": { "$ref": "#/entities/BrewLog" }, "description": "Brew logs" }
+  }
+}

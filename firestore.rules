@@ -1,0 +1,367 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn() &&
+             isValidId(householdId) &&
+             exists(/databases/$(database)/documents/households/$(householdId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberIds;
+    }
+
+    function isHouseholdOwner(householdId) {
+      return isSignedIn() &&
+             isValidId(householdId) &&
+             exists(/databases/$(database)/documents/households/$(householdId)) &&
+             get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid;
+    }
+
+    function isOwnerDeletingHousehold(householdId) {
+      return isSignedIn() &&
+             isValidId(householdId) &&
+             exists(/databases/$(database)/documents/households/$(householdId)) &&
+             get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid &&
+             !existsAfter(/databases/$(database)/documents/households/$(householdId));
+    }
+
+    // Validation helpers
+    function isValidUser(data) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000)) &&
+             (!('activeHouseholdId' in data) || (data.activeHouseholdId is string && (data.activeHouseholdId.size() == 0 || isValidId(data.activeHouseholdId)))) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInviteDoc(data) {
+      return data.householdId is string && isValidId(data.householdId) &&
+             data.householdName is string && data.householdName.size() >= 2 && data.householdName.size() <= 60 &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidHousehold(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.inviteCode is string && isValidInviteCode(data.inviteCode) &&
+             data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 20 &&
+             data.memberIds[0] is string &&
+             data.blockedIds is list && data.blockedIds.size() <= 50 &&
+             (data.blockedIds.size() == 0 || data.blockedIds[0] is string) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data) {
+      return data.uid is string && isValidId(data.uid) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000)) &&
+             isValidTimestamp(data.joinedAt);
+    }
+
+    function isValidStation(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.method in ['ESPRESSO', 'FILTER'] &&
+             data.machineName is string && data.machineName.size() >= 1 && data.machineName.size() <= 80 &&
+             data.grinderName is string && data.grinderName.size() >= 1 && data.grinderName.size() <= 80 &&
+             data.grindUnit in ['click', 'step', 'number', 'micron'] &&
+             data.shotCount is int && data.shotCount >= 0 && data.shotCount <= 100000 &&
+             data.maintenanceThreshold is int && data.maintenanceThreshold >= 1 && data.maintenanceThreshold <= 1000 &&
+             (!('lastCleanedAt' in data) || isValidTimestamp(data.lastCleanedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBean(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.roaster is string && data.roaster.size() >= 1 && data.roaster.size() <= 80 &&
+             data.method in ['ESPRESSO', 'FILTER'] &&
+             (!('stationId' in data) || (data.stationId is string && (data.stationId.size() == 0 || isValidId(data.stationId)))) &&
+             data.roastDate is string && data.roastDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.initialWeightG is number && data.initialWeightG > 0 && data.initialWeightG <= 50000 &&
+             data.remainingWeightG is number && data.remainingWeightG >= 0 && data.remainingWeightG <= 50000 &&
+             data.degassingDays is int && data.degassingDays >= 0 && data.degassingDays <= 60 &&
+             data.expectedTastingNotes is list && data.expectedTastingNotes.size() <= 12 &&
+             (data.expectedTastingNotes.size() == 0 || data.expectedTastingNotes[0] is string) &&
+             (!('region' in data) || (data.region is string && data.region.size() <= 80)) &&
+             (!('variety' in data) || (data.variety is string && data.variety.size() <= 80)) &&
+             (!('process' in data) || (data.process is string && data.process.size() <= 80)) &&
+             (!('altitude' in data) || (data.altitude is string && data.altitude.size() <= 40)) &&
+             data.restockCount is int && data.restockCount >= 0 && data.restockCount <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBrewLog(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.brewerName is string && data.brewerName.size() >= 1 && data.brewerName.size() <= 80 &&
+             data.beanId is string && isValidId(data.beanId) &&
+             data.stationId is string && isValidId(data.stationId) &&
+             data.isPinnedSweetSpot is bool &&
+             data.doseG is number && data.doseG >= 0.5 && data.doseG <= 200 &&
+             data.yieldG is number && data.yieldG >= 1 && data.yieldG <= 3000 &&
+             data.timeSeconds is int && data.timeSeconds >= 1 && data.timeSeconds <= 1200 &&
+             data.grindSetting is number && data.grindSetting >= 0 && data.grindSetting <= 5000 &&
+             (!('waterTempC' in data) || (data.waterTempC is number && data.waterTempC >= 60 && data.waterTempC <= 100)) &&
+             data.tastingNotes is list && data.tastingNotes.size() <= 12 &&
+             (data.tastingNotes.size() == 0 || data.tastingNotes[0] is string) &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.recommendationKey is string && data.recommendationKey.size() <= 80 &&
+             data.recommendation is string && data.recommendation.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. Private User Profile (PII isolated to owner)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'activeHouseholdId', 'createdAt', 'updatedAt']) &&
+                       isValidUser(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       isValidUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'activeHouseholdId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    // 2. Invite Code Lookup (single-doc get only; no enumeration)
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidInviteCode(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(code) &&
+                       incoming().keys().hasAll(['householdId', 'householdName', 'createdBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['householdId', 'householdName', 'createdBy', 'createdAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       isValidInviteDoc(incoming()) &&
+                       getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(code) &&
+                       (existing().createdBy == request.auth.uid || isHouseholdOwner(existing().householdId));
+    }
+
+    // 3. Shared Household
+    match /households/{householdId} {
+      allow get: if isSignedIn() && isValidId(householdId) && (request.auth.uid in existing().memberIds);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds);
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       incoming().keys().hasAll(['name', 'inviteCode', 'memberIds', 'blockedIds', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'inviteCode', 'memberIds', 'blockedIds', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberIds.size() == 1 &&
+                       request.auth.uid in incoming().memberIds &&
+                       incoming().blockedIds.size() == 0 &&
+                       isValidHousehold(incoming());
+
+      allow update: if (
+        isSignedIn() &&
+        isValidId(householdId) &&
+        isValidHousehold(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Action: Join (non-blocked user adds only themselves)
+          (
+            !(request.auth.uid in existing().memberIds) &&
+            !(request.auth.uid in existing().blockedIds) &&
+            (request.auth.uid in incoming().memberIds) &&
+            incoming().memberIds.hasAll(existing().memberIds) &&
+            incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+          ) ||
+          // Action: Member leave (non-owner removes only themselves)
+          (
+            (request.auth.uid in existing().memberIds) &&
+            request.auth.uid != existing().ownerId &&
+            !(request.auth.uid in incoming().memberIds) &&
+            existing().memberIds.hasAll(incoming().memberIds) &&
+            incoming().memberIds.size() == existing().memberIds.size() - 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+          ) ||
+          // Action: Owner manage (rename, rotate inviteCode, block/unblock member)
+          (
+            request.auth.uid == existing().ownerId &&
+            (request.auth.uid in incoming().memberIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'memberIds', 'blockedIds', 'updatedAt'])
+          )
+        )
+      );
+
+      allow delete: if isHouseholdOwner(householdId);
+
+      // 3a. Public household member cards (NO email/PII)
+      match /members/{uid} {
+        allow get: if isHouseholdMember(householdId) && isValidId(uid);
+        allow list: if isHouseholdMember(householdId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(householdId) &&
+                         isValidId(uid) &&
+                         uid == request.auth.uid &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().keys().hasAll(['uid', 'displayName', 'joinedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'displayName', 'photoUrl', 'joinedAt']) &&
+                         isValidMember(incoming()) &&
+                         (request.auth.uid in getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberIds);
+
+        allow update: if isHouseholdMember(householdId) &&
+                         isValidId(uid) &&
+                         uid == request.auth.uid &&
+                         isValidMember(incoming()) &&
+                         incoming().uid == existing().uid &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(householdId) &&
+                         isValidId(uid) &&
+                         (uid == request.auth.uid || isHouseholdOwner(householdId));
+      }
+
+      // 3b. Dynamic Brew Stations
+      match /stations/{stationId} {
+        allow get: if isHouseholdMember(householdId) && isValidId(stationId);
+        allow list: if isHouseholdMember(householdId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(stationId) &&
+                         incoming().keys().hasAll(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'shotCount', 'maintenanceThreshold', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'shotCount', 'maintenanceThreshold', 'lastCleanedAt', 'createdAt', 'updatedAt']) &&
+                         isValidStation(incoming());
+
+        allow update: if (
+          isHouseholdMember(householdId) &&
+          isValidId(stationId) &&
+          isValidStation(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit station details
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'maintenanceThreshold', 'updatedAt']) ||
+            // Action: Reset maintenance counter
+            (incoming().shotCount == 0 && incoming().diff(existing()).affectedKeys().hasOnly(['shotCount', 'lastCleanedAt', 'updatedAt'])) ||
+            // Action: Increment / decrement shotCount on brew log create or restore-delete
+            incoming().diff(existing()).affectedKeys().hasOnly(['shotCount', 'updatedAt'])
+          )
+        );
+
+        allow delete: if isHouseholdMember(householdId) && isValidId(stationId);
+      }
+
+      // 3c. Shared Coffee Beans (NEVER deleted; restocked in place)
+      match /beans/{beanId} {
+        allow get: if isHouseholdMember(householdId) && isValidId(beanId);
+        allow list: if isHouseholdMember(householdId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(beanId) &&
+                         incoming().keys().hasAll(['name', 'roaster', 'method', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'restockCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'restockCount', 'createdAt', 'updatedAt']) &&
+                         isValidBean(incoming());
+
+        allow update: if (
+          isHouseholdMember(householdId) &&
+          isValidId(beanId) &&
+          isValidBean(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit bean metadata
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'updatedAt']) ||
+            // Action: Restock bean jar
+            incoming().diff(existing()).affectedKeys().hasOnly(['initialWeightG', 'remainingWeightG', 'roastDate', 'restockCount', 'updatedAt']) ||
+            // Action: Deduct / restore weight on brew log create or restore-delete
+            incoming().diff(existing()).affectedKeys().hasOnly(['remainingWeightG', 'updatedAt'])
+          )
+        );
+
+        allow delete: if isOwnerDeletingHousehold(householdId);
+      }
+
+      // 3d. Shared Brew Logs (edit/delete strictly owner; pin Sweet Spot household-wide)
+      match /brewLogs/{logId} {
+        allow get: if isHouseholdMember(householdId) && isValidId(logId);
+        allow list: if isHouseholdMember(householdId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
+                         isValidBrewLog(incoming()) &&
+                         exists(/databases/$(database)/documents/households/$(householdId)/beans/$(incoming().beanId)) &&
+                         exists(/databases/$(database)/documents/households/$(householdId)/stations/$(incoming().stationId));
+
+        allow update: if (
+          isHouseholdMember(householdId) &&
+          isValidId(logId) &&
+          isValidBrewLog(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Author edits their own brew log
+            (existing().userId == request.auth.uid &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
+            // Action: Household member pins/unpins Sweet Spot
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPinnedSweetSpot', 'updatedAt'])
+          )
+        );
+
+        allow delete: if isHouseholdMember(householdId) &&
+                         isValidId(logId) &&
+                         (
+                           existing().userId == request.auth.uid ||
+                           isOwnerDeletingHousehold(householdId)
+                         );
+      }
+    }
+  }
+}

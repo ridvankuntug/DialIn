@@ -1,0 +1,805 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Coffee
+import androidx.compose.material.icons.outlined.CoffeeMaker
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.CoffeeMaker
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.DialInRepository
+import com.example.data.model.BrewStation
+import com.example.data.model.UiState
+import com.example.data.signOutFromApp
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BeansScreen
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.HouseholdGateScreen
+import com.example.ui.screens.HouseholdScreen
+import com.example.ui.screens.QuickLogScreen
+import com.example.ui.screens.SetupWizardScreen
+import com.example.ui.screens.StationsScreen
+import com.example.ui.theme.CopperContainer
+import com.example.ui.theme.CopperLight
+import com.example.ui.theme.DialInTheme
+import com.example.ui.theme.EspressoBorder
+import com.example.ui.theme.EspressoObsidian
+import com.example.ui.theme.EspressoSurface
+import com.example.ui.theme.TerracottaWarn
+import com.example.ui.viewmodel.AppUpdateViewModel
+import com.example.ui.viewmodel.BusyAction
+import com.example.ui.viewmodel.DialInViewModel
+import com.example.ui.viewmodel.MainTab
+import com.example.update.AppUpdateState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+
+class MainActivity : ComponentActivity() {
+
+    private var pendingInviteCode by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        extractInviteCode(intent)?.let { pendingInviteCode = it }
+
+        setContent {
+            DialInTheme {
+                DialInRoot(
+                    pendingInviteCode = pendingInviteCode,
+                    onConsumePendingInvite = { pendingInviteCode = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractInviteCode(intent)?.let { pendingInviteCode = it }
+    }
+
+    private fun extractInviteCode(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        if (data.scheme.equals("dialin", ignoreCase = true) &&
+            data.host.equals("join", ignoreCase = true)
+        ) {
+            val raw = data.getQueryParameter("code")?.trim()?.uppercase()
+            if (raw != null && Regex("^[A-Z0-9]{6}$").matches(raw)) return raw
+        }
+        return null
+    }
+}
+
+@Composable
+private fun DialInRoot(
+    pendingInviteCode: String?,
+    onConsumePendingInvite: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val updateVm: AppUpdateViewModel = viewModel()
+    val updateState by updateVm.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by updateVm.showDialog.collectAsStateWithLifecycle()
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    LaunchedEffect(Unit) {
+        updateVm.checkForUpdates(context, isManual = false)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updateVm.onResumeCheckInstallPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    if (currentUser == null) {
+        AuthScreen(
+            pendingInviteCode = pendingInviteCode,
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        val uid = currentUser!!.uid
+        key(uid) {
+            AuthenticatedApp(
+                currentUserId = uid,
+                pendingInviteCode = pendingInviteCode,
+                onConsumePendingInvite = onConsumePendingInvite,
+                updateVm = updateVm,
+                updateState = updateState
+            )
+        }
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            currentVersionLabel = updateVm.currentVersionLabel,
+            updateState = updateState,
+            onDismiss = { updateVm.dismissUpdateDialog() },
+            onStartDownload = { release -> updateVm.startDownloadAndInstall(context, release) },
+            onCancelDownload = { release -> updateVm.cancelDownload(release) },
+            onOpenPermissionSettings = { updateVm.requestInstallPermission(context) },
+            onRetryInstall = { updateVm.retryInstall(context) }
+        )
+    }
+}
+
+@Composable
+private fun AuthenticatedApp(
+    currentUserId: String,
+    pendingInviteCode: String?,
+    onConsumePendingInvite: () -> Unit,
+    updateVm: AppUpdateViewModel,
+    updateState: AppUpdateState
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val repository = remember(context) { DialInRepository(context) }
+
+    val vm: DialInViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer { DialInViewModel(currentUserId, repository) }
+        }
+    )
+
+    val profileState by vm.profileState.collectAsStateWithLifecycle()
+    val myHouseholdsState by vm.myHouseholdsState.collectAsStateWithLifecycle()
+    val householdState by vm.householdState.collectAsStateWithLifecycle()
+    val optimisticHousehold by vm.optimisticHousehold.collectAsStateWithLifecycle()
+    val members by vm.membersState.collectAsStateWithLifecycle()
+    val stationsState by vm.stationsState.collectAsStateWithLifecycle()
+    val beansState by vm.beansState.collectAsStateWithLifecycle()
+    val logsState by vm.brewLogsState.collectAsStateWithLifecycle()
+    val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
+    val activeStationId by vm.activeStationId.collectAsStateWithLifecycle()
+    val selectedBeanId by vm.selectedBeanId.collectAsStateWithLifecycle()
+    val showWizard by vm.showSetupWizard.collectAsStateWithLifecycle()
+    val wizardStep by vm.wizardStep.collectAsStateWithLifecycle()
+    val wizardMethod by vm.wizardCreatedMethod.collectAsStateWithLifecycle()
+    val wizardStationId by vm.wizardCreatedStationId.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val busyAction by vm.busyAction.collectAsStateWithLifecycle()
+    val pendingCreation by vm.pendingCreation.collectAsStateWithLifecycle()
+    val lastSavedFeedback by vm.lastSavedFeedback.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(vm) {
+        vm.snackbarEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+    LaunchedEffect(updateVm) {
+        updateVm.messages.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+
+    val doSignOut = {
+        signOutFromApp(credentialManager = credentialManager, scope = scope)
+    }
+
+    val profile = (profileState as? UiState.Success)?.data
+    val household = (householdState as? UiState.Success)?.data ?: optimisticHousehold
+
+    // Deep-link switch confirmation if already inside a household
+    var deepLinkSwitchConfirm by remember(pendingInviteCode, household?.id) {
+        mutableStateOf(
+            if (household != null && !pendingInviteCode.isNullOrBlank() && pendingInviteCode != household.inviteCode) {
+                pendingInviteCode
+            } else null
+        )
+    }
+
+    Scaffold(
+        containerColor = EspressoObsidian,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+    ) { _ ->
+        when {
+            profileState is UiState.Loading -> {
+                LoadingCenter(message = stringResource(R.string.loading_profile))
+            }
+            household == null && householdState is UiState.Loading -> {
+                LoadingCenter(message = stringResource(R.string.loading_household))
+            }
+            household == null -> {
+                HouseholdGateScreen(
+                    currentUserId = currentUserId,
+                    myHouseholdsState = myHouseholdsState,
+                    pendingInviteCode = pendingInviteCode,
+                    pendingCreation = pendingCreation,
+                    busyAction = busyAction,
+                    onCreateHousehold = { vm.createHousehold(context, it) },
+                    onContinueCreationInBackground = { vm.continueCreationInBackground() },
+                    onDismissCreationError = { vm.dismissCreationError() },
+                    onSelectHousehold = { vm.selectHousehold(context, it) },
+                    onDeleteHousehold = { vm.deleteHousehold(context, it) },
+                    onJoinHousehold = { vm.joinHousehold(context, it) },
+                    onConsumePendingInvite = onConsumePendingInvite,
+                    onSignOut = doSignOut
+                )
+            }
+            showWizard -> {
+                SetupWizardScreen(
+                    step = wizardStep,
+                    createdMethod = wizardMethod,
+                    isBusy = isBusy,
+                    onCreateFirstStation = { name, method, machine, grinder, unit, threshold ->
+                        vm.saveStation(
+                            context = context,
+                            name = name,
+                            method = method,
+                            machineName = machine,
+                            grinderName = grinder,
+                            grindUnit = unit,
+                            maintenanceThreshold = threshold,
+                            fromWizard = true
+                        )
+                    },
+                    onCreateFirstBean = { name, roaster, method, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+                        vm.saveBean(
+                            context = context,
+                            name = name,
+                            roaster = roaster,
+                            method = method,
+                            stationId = wizardStationId,
+                            roastDate = roastDate,
+                            initialWeightG = weight,
+                            degassingDays = degassing,
+                            expectedTastingNotes = notes,
+                            region = region,
+                            variety = variety,
+                            process = process,
+                            altitude = altitude,
+                            fromWizard = true
+                        )
+                    },
+                    onSkip = { vm.skipSetupWizard() }
+                )
+            }
+            else -> {
+                val stations = (stationsState as? UiState.Success)?.data.orEmpty()
+                val beans = (beansState as? UiState.Success)?.data.orEmpty()
+                val brewLogs = (logsState as? UiState.Success)?.data.orEmpty()
+                val activeStation = stations.firstOrNull { it.id == activeStationId } ?: stations.firstOrNull()
+
+                if (selectedTab != MainTab.LOG) {
+                    BackHandler { vm.selectTab(MainTab.LOG) }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 700.dp
+
+                    val contentBody: @Composable (Modifier) -> Unit = { bodyMod ->
+                        Column(
+                            modifier = bodyMod
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                        ) {
+                            DialInTopBar(
+                                householdName = household.name,
+                                stations = stations,
+                                activeStation = activeStation,
+                                onSelectStation = { vm.selectActiveStation(it) },
+                                onManageStations = { vm.selectTab(MainTab.STATIONS) }
+                            )
+                            if (isBusy) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("global_busy_indicator"),
+                                    color = CopperLight,
+                                    trackColor = EspressoSurface
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .widthIn(max = 720.dp)
+                                    .align(Alignment.CenterHorizontally)
+                            ) {
+                                when (selectedTab) {
+                                    MainTab.LOG -> if (stationsState is UiState.Loading || beansState is UiState.Loading) {
+                                        LoadingCenter(message = stringResource(R.string.loading_syncing))
+                                    } else QuickLogScreen(
+                                        activeStation = activeStation,
+                                        beans = beans,
+                                        selectedBeanId = selectedBeanId,
+                                        brewLogs = brewLogs,
+                                        isBusy = isBusy,
+                                        lastSavedFeedback = lastSavedFeedback,
+                                        onSelectBean = { vm.selectBean(it) },
+                                        onGoToStations = { vm.selectTab(MainTab.STATIONS) },
+                                        onGoToBeans = { vm.selectTab(MainTab.BEANS) },
+                                        onSaveBrew = { st, bn, dose, yield, time, grind, temp, notes, rating, text ->
+                                            vm.logBrew(
+                                                context = context,
+                                                station = st,
+                                                bean = bn,
+                                                doseG = dose,
+                                                yieldG = yield,
+                                                timeSeconds = time,
+                                                grindSetting = grind,
+                                                waterTempC = temp,
+                                                tastingNotes = notes,
+                                                rating = rating,
+                                                notes = text
+                                            )
+                                        },
+                                        onPinFeedbackSweetSpot = {
+                                            lastSavedFeedback?.let { fb ->
+                                                vm.toggleSweetSpot(context, fb.beanId, fb.logId, true)
+                                            }
+                                        },
+                                        onDismissFeedback = { vm.dismissLastSavedFeedback() },
+                                        onShowMessage = { vm.emitMessage(it) }
+                                    )
+
+                                    MainTab.BEANS -> if (beansState is UiState.Loading) {
+                                        LoadingCenter(message = stringResource(R.string.loading_beans))
+                                    } else BeansScreen(
+                                        beans = beans,
+                                        stations = stations,
+                                        brewLogs = brewLogs,
+                                        activeStation = activeStation,
+                                        onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+                                            vm.saveBean(
+                                                context = context,
+                                                existingId = existingId,
+                                                name = name,
+                                                roaster = roaster,
+                                                method = method,
+                                                stationId = stationId,
+                                                roastDate = roastDate,
+                                                initialWeightG = weight,
+                                                degassingDays = degassing,
+                                                expectedTastingNotes = notes,
+                                                region = region,
+                                                variety = variety,
+                                                process = process,
+                                                altitude = altitude
+                                            )
+                                        },
+                                        onRestockBean = { beanId, addedG, newDate ->
+                                            vm.restockBean(context, beanId, addedG, newDate)
+                                        },
+                                        onUnpinSweetSpot = { log ->
+                                            vm.toggleSweetSpot(context, log.beanId, log.id, false)
+                                        }
+                                    )
+
+                                    MainTab.STATIONS -> if (stationsState is UiState.Loading) {
+                                        LoadingCenter(message = stringResource(R.string.loading_stations))
+                                    } else StationsScreen(
+                                        stations = stations,
+                                        beans = beans,
+                                        activeStationId = activeStation?.id,
+                                        onSelectActive = { vm.selectActiveStation(it) },
+                                        onResetMaintenance = { vm.resetMaintenance(context, it) },
+                                        onSaveStation = { existingId, name, method, machine, grinder, unit, threshold ->
+                                            vm.saveStation(
+                                                context = context,
+                                                existingId = existingId,
+                                                name = name,
+                                                method = method,
+                                                machineName = machine,
+                                                grinderName = grinder,
+                                                grindUnit = unit,
+                                                maintenanceThreshold = threshold
+                                            )
+                                        }
+                                    )
+
+                                    MainTab.HISTORY -> if (logsState is UiState.Loading) {
+                                        LoadingCenter(message = stringResource(R.string.loading_history))
+                                    } else HistoryScreen(
+                                        currentUserId = currentUserId,
+                                        brewLogs = brewLogs,
+                                        beans = beans,
+                                        stations = stations,
+                                        members = members,
+                                        onToggleSweetSpot = { beanId, logId, pin ->
+                                            vm.toggleSweetSpot(context, beanId, logId, pin)
+                                        },
+                                        onUpdateLog = { log, method, dose, yield, time, grind, temp, notes, rating, text ->
+                                            vm.updateBrewLog(
+                                                context = context,
+                                                log = log,
+                                                method = method,
+                                                doseG = dose,
+                                                yieldG = yield,
+                                                timeSeconds = time,
+                                                grindSetting = grind,
+                                                waterTempC = temp,
+                                                tastingNotes = notes,
+                                                rating = rating,
+                                                notes = text
+                                            )
+                                        },
+                                        onDeleteLog = { log, restore ->
+                                            vm.deleteBrewLog(context, log, restore)
+                                        }
+                                    )
+
+                                    MainTab.HOUSEHOLD -> HouseholdScreen(
+                                        currentUserId = currentUserId,
+                                        profile = profile,
+                                        household = household,
+                                        members = members,
+                                        isBusy = isBusy,
+                                        busyAction = busyAction,
+                                        currentVersionLabel = updateVm.currentVersionLabel,
+                                        configuredRepoSlug = updateVm.configuredRepoSlug,
+                                        isUpdateRepoConfigured = updateVm.isRepoConfigured,
+                                        updateState = updateState,
+                                        onCheckUpdates = { updateVm.checkForUpdates(context, isManual = true) },
+                                        onOpenUpdateDialog = { updateVm.openUpdateDialog() },
+                                        onRegenerateCode = { vm.regenerateInviteCode(context) },
+                                        onBlockMember = { vm.blockMember(context, it) },
+                                        onUnblockMember = { vm.unblockMember(context, it) },
+                                        onSwitchHousehold = { vm.joinHousehold(context, it) },
+                                        onLeaveHousehold = { vm.leaveHousehold(context) },
+                                        onDeleteHousehold = { vm.deleteHousehold(context) },
+                                        onSignOut = doSignOut,
+                                        onShowMessage = { vm.emitMessage(it) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (useRail) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            NavigationRail(
+                                containerColor = EspressoSurface,
+                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                            ) {
+                                Spacer(Modifier.weight(1f))
+                                MainTab.entries.forEach { tab ->
+                                    val selected = selectedTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { vm.selectTab(tab) },
+                                        icon = { Icon(tabIcon(tab, selected), contentDescription = stringResource(tabLabelRes(tab))) },
+                                        label = { Text(stringResource(tabLabelRes(tab))) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = CopperLight,
+                                            selectedTextColor = CopperLight,
+                                            indicatorColor = CopperContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                            }
+                            contentBody(
+                                Modifier
+                                    .weight(1f)
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            contentBody(Modifier.weight(1f))
+                            NavigationBar(
+                                containerColor = EspressoSurface,
+                                windowInsets = WindowInsets.navigationBars
+                            ) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = selectedTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { vm.selectTab(tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = stringResource(tabLabelRes(tab))
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(tabLabelRes(tab)),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = CopperLight,
+                                            selectedTextColor = CopperLight,
+                                            indicatorColor = CopperContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Deep-link confirmation dialog when user is already inside another household
+    deepLinkSwitchConfirm?.let { newCode ->
+        AlertDialog(
+            onDismissRequest = {
+                deepLinkSwitchConfirm = null
+                onConsumePendingInvite()
+            },
+            containerColor = EspressoSurface,
+            title = { Text(stringResource(R.string.household_switch_confirm_title)) },
+            text = { Text(stringResource(R.string.household_switch_confirm_desc, newCode)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.joinHousehold(context, newCode)
+                        deepLinkSwitchConfirm = null
+                        onConsumePendingInvite()
+                    }
+                ) { Text(stringResource(R.string.household_switch_confirm_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    deepLinkSwitchConfirm = null
+                    onConsumePendingInvite()
+                }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialInTopBar(
+    householdName: String,
+    stations: List<BrewStation>,
+    activeStation: BrewStation?,
+    onSelectStation: (String) -> Unit,
+    onManageStations: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        color = EspressoObsidian,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = CopperLight
+                )
+                Text(
+                    text = householdName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = EspressoSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeStation?.needsMaintenance() == true) TerracottaWarn else EspressoBorder
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (stations.isEmpty()) onManageStations()
+                            else menuExpanded = true
+                        }
+                        .testTag("top_station_selector")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (activeStation?.needsMaintenance() == true) Icons.Rounded.Build
+                            else Icons.Rounded.CoffeeMaker,
+                            contentDescription = stringResource(R.string.log_station_selector_label),
+                            tint = if (activeStation?.needsMaintenance() == true) TerracottaWarn else CopperLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = activeStation?.name ?: stringResource(R.string.stations_add),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 150.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = EspressoSurface
+                ) {
+                    stations.forEach { st ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = st.name,
+                                        color = if (st.id == activeStation?.id) CopperLight else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (st.id == activeStation?.id) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = "${stringResource(st.methodEnum().labelRes)} · ${st.shotCount}/${st.maintenanceThreshold}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (st.needsMaintenance()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = {
+                                onSelectStation(st.id)
+                                menuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingCenter(message: String? = null) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EspressoObsidian),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator(color = CopperLight)
+            if (!message.isNullOrBlank()) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun tabLabelRes(tab: MainTab): Int = when (tab) {
+    MainTab.LOG -> R.string.nav_log
+    MainTab.BEANS -> R.string.nav_beans
+    MainTab.STATIONS -> R.string.nav_stations
+    MainTab.HISTORY -> R.string.nav_history
+    MainTab.HOUSEHOLD -> R.string.nav_household
+}
+
+private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
+    MainTab.LOG -> if (selected) Icons.Rounded.LocalCafe else Icons.Outlined.LocalCafe
+    MainTab.BEANS -> if (selected) Icons.Rounded.Coffee else Icons.Outlined.Coffee
+    MainTab.STATIONS -> if (selected) Icons.Rounded.CoffeeMaker else Icons.Outlined.CoffeeMaker
+    MainTab.HISTORY -> if (selected) Icons.Rounded.History else Icons.Outlined.History
+    MainTab.HOUSEHOLD -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+}

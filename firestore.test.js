@@ -1,0 +1,463 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const OWNER_UID = "owner_111";
+const MEMBER_UID = "member_222";
+const OUTSIDER_UID = "outsider_333";
+const HOUSE_ID = "house_abc";
+const INVITE_CODE = "K7M4P2";
+const NEW_CODE = "R9N3Q5";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+const pastTs = (msAgo = 5000) => new Date(Date.now() - msAgo);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  if (testEnv) await testEnv.clearFirestore();
+});
+
+async function seedHousehold(ownerDb, includeMember = false) {
+  const created = pastTs(10000);
+  const batch = ownerDb.batch();
+  batch.set(ownerDb.collection("households").doc(HOUSE_ID), {
+    name: "Ev Kahve Barı",
+    inviteCode: INVITE_CODE,
+    memberIds: includeMember ? [OWNER_UID, MEMBER_UID] : [OWNER_UID],
+    blockedIds: [],
+    ownerId: OWNER_UID,
+    createdAt: created,
+    updatedAt: created,
+  });
+  batch.set(ownerDb.collection("inviteCodes").doc(INVITE_CODE), {
+    householdId: HOUSE_ID,
+    householdName: "Ev Kahve Barı",
+    createdBy: OWNER_UID,
+    createdAt: created,
+  });
+  batch.set(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("members").doc(OWNER_UID),
+    {
+      uid: OWNER_UID,
+      displayName: "Barista A",
+      joinedAt: created,
+    }
+  );
+  if (includeMember) {
+    batch.set(
+      ownerDb.collection("households").doc(HOUSE_ID).collection("members").doc(MEMBER_UID),
+      {
+        uid: MEMBER_UID,
+        displayName: "Barista B",
+        joinedAt: created,
+      }
+    );
+  }
+  await batch.commit();
+}
+
+test("Unauthenticated users cannot read or write any collection", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("users").doc(OWNER_UID).get());
+  await assertFails(unauth.collection("inviteCodes").doc(INVITE_CODE).get());
+  await assertFails(unauth.collection("households").doc(HOUSE_ID).get());
+  await assertFails(unauth.collection("households").where("memberIds", "array-contains", OWNER_UID).get());
+});
+
+test("User profile PII is strictly isolated to owner", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const now = pastTs();
+
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).set({
+      uid: OWNER_UID,
+      displayName: "Barista A",
+      email: "a@example.com",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).get());
+  await assertFails(outsiderDb.collection("users").doc(OWNER_UID).get());
+  await assertFails(ownerDb.collection("users").get());
+  await assertFails(
+    ownerDb.collection("users").doc(OWNER_UID).update({
+      activeHouseholdId: HOUSE_ID,
+      updatedAt: new Date(Date.now() + 60000), // future timestamp rejected
+    })
+  );
+});
+
+test("Household creation, invite code lookup, and enumeration block", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+
+  await assertSucceeds(seedHousehold(ownerDb, false));
+
+  // Single-doc invite lookup allowed, list denied
+  await assertSucceeds(memberDb.collection("inviteCodes").doc(INVITE_CODE).get());
+  await assertFails(memberDb.collection("inviteCodes").get());
+
+  // Unfiltered household list denied; member-scoped query allowed for owner only
+  await assertFails(memberDb.collection("households").get());
+  await assertFails(memberDb.collection("households").doc(HOUSE_ID).get());
+  await assertSucceeds(
+    ownerDb.collection("households").where("memberIds", "array-contains", OWNER_UID).get()
+  );
+});
+
+test("Member can join via valid invite code, cannot join once blocked", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), false);
+  });
+
+  // Member joins atomically
+  const joinBatch = memberDb.batch();
+  joinBatch.update(memberDb.collection("households").doc(HOUSE_ID), {
+    memberIds: [OWNER_UID, MEMBER_UID],
+    updatedAt: pastTs(1000),
+  });
+  joinBatch.set(
+    memberDb.collection("households").doc(HOUSE_ID).collection("members").doc(MEMBER_UID),
+    {
+      uid: MEMBER_UID,
+      displayName: "Barista B",
+      joinedAt: pastTs(1000),
+    }
+  );
+  await assertSucceeds(joinBatch.commit());
+
+  // Owner removes & blocks member
+  const blockBatch = ownerDb.batch();
+  blockBatch.update(ownerDb.collection("households").doc(HOUSE_ID), {
+    memberIds: [OWNER_UID],
+    blockedIds: [MEMBER_UID],
+    updatedAt: pastTs(500),
+  });
+  blockBatch.delete(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("members").doc(MEMBER_UID)
+  );
+  await assertSucceeds(blockBatch.commit());
+
+  // Blocked member cannot re-join
+  await assertFails(
+    memberDb.collection("households").doc(HOUSE_ID).update({
+      memberIds: [OWNER_UID, MEMBER_UID],
+      updatedAt: pastTs(100),
+    })
+  );
+
+  // Outsider cannot sneak in someone else
+  await assertFails(
+    outsiderDb.collection("households").doc(HOUSE_ID).update({
+      memberIds: [OWNER_UID, MEMBER_UID],
+      updatedAt: pastTs(100),
+    })
+  );
+});
+
+test("Owner can rotate invite code; non-owner cannot", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+  });
+
+  // Non-owner cannot rotate
+  await assertFails(
+    memberDb.collection("households").doc(HOUSE_ID).update({
+      inviteCode: NEW_CODE,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Owner rotates invite code
+  const rotate = ownerDb.batch();
+  rotate.delete(ownerDb.collection("inviteCodes").doc(INVITE_CODE));
+  rotate.set(ownerDb.collection("inviteCodes").doc(NEW_CODE), {
+    householdId: HOUSE_ID,
+    householdName: "Ev Kahve Barı",
+    createdBy: OWNER_UID,
+    createdAt: pastTs(500),
+  });
+  rotate.update(ownerDb.collection("households").doc(HOUSE_ID), {
+    inviteCode: NEW_CODE,
+    updatedAt: pastTs(500),
+  });
+  await assertSucceeds(rotate.commit());
+});
+
+test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const created = pastTs(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+  });
+
+  const stationRef = ownerDb.collection("households").doc(HOUSE_ID).collection("stations").doc("st_1");
+  const beanRef = ownerDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1");
+  const logRef = ownerDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_1");
+
+  // Create station
+  await assertSucceeds(
+    stationRef.set({
+      name: "Mutfak Barı",
+      method: "ESPRESSO",
+      machineName: "Makine",
+      grinderName: "Değirmen",
+      grindUnit: "click",
+      shotCount: 0,
+      maintenanceThreshold: 50,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Create bean with origin metadata & PerkUp aroma notes (NO id field)
+  await assertSucceeds(
+    beanRef.set({
+      name: "Etiyopya Yıkanmış",
+      roaster: "Kavurucu A",
+      method: "ESPRESSO",
+      stationId: "st_1",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 250,
+      degassingDays: 4,
+      expectedTastingNotes: ["fruity", "sweet", "Bergamot", "Limon Çiçeği", "Şeftali"],
+      region: "Yirgacheffe",
+      variety: "Heirloom",
+      process: "Yıkanmış",
+      altitude: "1800–2100 m",
+      restockCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Update origin metadata works
+  await assertSucceeds(
+    beanRef.update({
+      region: "Oromia",
+      variety: "Kurume",
+      process: "Naturel",
+      altitude: "2050 m",
+      updatedAt: pastTs(4000),
+    })
+  );
+
+  // Reject oversize altitude or >12 tasting notes
+  await assertFails(
+    beanRef.update({
+      altitude: "1".repeat(45),
+      updatedAt: pastTs(3500),
+    })
+  );
+  await assertFails(
+    beanRef.update({
+      expectedTastingNotes: Array.from({ length: 13 }, (_, i) => `n${i}`),
+      updatedAt: pastTs(3500),
+    })
+  );
+
+  // Beans can NEVER be deleted
+  await assertFails(beanRef.delete());
+
+  // Restock bean works
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").update({
+      initialWeightG: 250,
+      remainingWeightG: 482,
+      roastDate: "2026-12-18",
+      restockCount: 1,
+      updatedAt: pastTs(3000),
+    })
+  );
+
+  // Reject ghost field / id field on create
+  await assertFails(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_bad").set({
+      id: "bn_bad",
+      name: "Bad",
+      roaster: "Bad",
+      method: "ESPRESSO",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 250,
+      degassingDays: 4,
+      expectedTastingNotes: [],
+      restockCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Create brew log by owner
+  await assertSucceeds(
+    logRef.set({
+      userId: OWNER_UID,
+      brewerName: "Barista A",
+      beanId: "bn_1",
+      stationId: "st_1",
+      isPinnedSweetSpot: false,
+      doseG: 18.0,
+      yieldG: 36.0,
+      timeSeconds: 28,
+      grindSetting: 12.0,
+      waterTempC: 93.0,
+      tastingNotes: ["sweet", "balanced"],
+      rating: 5,
+      notes: "Çok dengeli aktı",
+      recommendationKey: "rec_espresso_sweet_spot",
+      recommendation: "Harika denge!",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Member can read shared brew logs & pin Sweet Spot
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("brewLogs").get()
+  );
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_1").update({
+      isPinnedSweetSpot: true,
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  // Member CANNOT edit owner's notes/rating or delete owner's log
+  await assertFails(
+    memberDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_1").update({
+      rating: 1,
+      updatedAt: pastTs(500),
+    })
+  );
+  await assertFails(
+    memberDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_1").delete()
+  );
+
+  // Outsider cannot read anything inside household
+  await assertFails(
+    outsiderDb.collection("households").doc(HOUSE_ID).collection("brewLogs").get()
+  );
+
+  // Owner can edit & delete own log
+  await assertSucceeds(
+    logRef.update({
+      notes: "Güncellenmiş not",
+      rating: 4,
+      updatedAt: pastTs(200),
+    })
+  );
+  await assertSucceeds(logRef.delete());
+});
+
+test("Owner can atomically delete entire household including beans and member logs; non-owner cannot", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const created = pastTs(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await seedHousehold(db, true);
+    await db.collection("households").doc(HOUSE_ID).collection("stations").doc("st_1").set({
+      name: "Mutfak",
+      method: "ESPRESSO",
+      machineName: "Makine",
+      grinderName: "Değirmen",
+      grindUnit: "click",
+      shotCount: 1,
+      maintenanceThreshold: 50,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").set({
+      name: "Etiyopya",
+      roaster: "Kavurucu",
+      method: "ESPRESSO",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 232,
+      degassingDays: 4,
+      expectedTastingNotes: ["sweet"],
+      restockCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_member").set({
+      userId: MEMBER_UID,
+      brewerName: "Barista B",
+      beanId: "bn_1",
+      stationId: "st_1",
+      isPinnedSweetSpot: false,
+      doseG: 18,
+      yieldG: 36,
+      timeSeconds: 28,
+      grindSetting: 10,
+      tastingNotes: ["sweet"],
+      rating: 4,
+      notes: "",
+      recommendationKey: "rec_espresso_keep",
+      recommendation: "İyi",
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const houseRef = memberDb.collection("households").doc(HOUSE_ID);
+  // Non-owner cannot delete household
+  await assertFails(houseRef.delete());
+
+  // Owner cannot delete bean standalone without deleting the household
+  const ownerHouseRef = ownerDb.collection("households").doc(HOUSE_ID);
+  await assertFails(ownerHouseRef.collection("beans").doc("bn_1").delete());
+  // Owner cannot delete member's brew log standalone
+  await assertFails(ownerHouseRef.collection("brewLogs").doc("lg_member").delete());
+
+  // Owner CAN atomically delete the entire household, invite code, beans, stations, members, and member brew logs
+  const deleteBatch = ownerDb.batch();
+  deleteBatch.delete(ownerHouseRef.collection("members").doc(OWNER_UID));
+  deleteBatch.delete(ownerHouseRef.collection("members").doc(MEMBER_UID));
+  deleteBatch.delete(ownerHouseRef.collection("stations").doc("st_1"));
+  deleteBatch.delete(ownerHouseRef.collection("beans").doc("bn_1"));
+  deleteBatch.delete(ownerHouseRef.collection("brewLogs").doc("lg_member"));
+  deleteBatch.delete(ownerDb.collection("inviteCodes").doc(INVITE_CODE));
+  deleteBatch.delete(ownerHouseRef);
+  await assertSucceeds(deleteBatch.commit());
+});
+

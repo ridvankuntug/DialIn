@@ -1,0 +1,294 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.Bean
+import com.example.data.model.BrewLog
+import com.example.data.model.BrewMethod
+import com.example.data.model.TastingNote
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+data class DialInResult(
+    val key: String,
+    val message: String
+)
+
+data class BeanRestingStatus(
+    val isResting: Boolean,
+    val daysLeft: Int,
+    val daysSinceRoast: Int
+)
+
+data class BrewShiftSummary(
+    val fromLabel: String,
+    val toLabel: String,
+    val paramChange: String,
+    val tasteChange: String,
+    val ratingDelta: Int
+)
+
+object DialInEngine {
+
+    const val ESPRESSO_MIN_RATIO = 1.8
+    const val ESPRESSO_MAX_RATIO = 2.5
+    const val ESPRESSO_MIN_TIME = 22
+    const val ESPRESSO_MAX_TIME = 34
+
+    const val FILTER_MIN_RATIO = 15.0
+    const val FILTER_MAX_RATIO = 17.0
+    const val FILTER_MIN_TIME = 150
+    const val FILTER_MAX_TIME = 210
+
+    fun calculateRatio(doseG: Double, yieldG: Double): Double =
+        if (doseG > 0.0) yieldG / doseG else 0.0
+
+    fun formatRatio(ratio: Double): String =
+        if (ratio >= 10.0) String.format(Locale.US, "1:%.1f", ratio)
+        else String.format(Locale.US, "1:%.2f", ratio)
+
+    fun roundTo2(value: Double): Double =
+        kotlin.math.round(value * 100.0) / 100.0
+
+    fun formatNumber(value: Double): String {
+        val rounded = roundTo2(value)
+        val formatted = String.format(Locale.US, "%.2f", rounded)
+        return formatted.trimEnd('0').trimEnd('.')
+    }
+
+    /**
+     * Filters manual numeric entry to allow digits plus a single '.' or ',' decimal separator
+     * with at most 2 fractional digits.
+     */
+    fun sanitizeDecimalInput(raw: String, allowDecimals: Boolean = true): String {
+        if (!allowDecimals) return raw.filter(Char::isDigit)
+        val normalized = raw.replace(',', '.')
+        val sb = StringBuilder()
+        var hasDot = false
+        var decimalsCount = 0
+        for (ch in normalized) {
+            when {
+                ch.isDigit() -> {
+                    if (!hasDot) {
+                        sb.append(ch)
+                    } else if (decimalsCount < 2) {
+                        sb.append(ch)
+                        decimalsCount++
+                    }
+                }
+                ch == '.' && !hasDot -> {
+                    if (sb.isEmpty()) sb.append('0')
+                    sb.append('.')
+                    hasDot = true
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    fun parseDecimalInput(raw: String): Double? =
+        raw.trim().replace(',', '.').toDoubleOrNull()
+
+    fun formatDuration(seconds: Int): String =
+        if (seconds >= 120) {
+            val m = seconds / 60
+            val s = seconds % 60
+            String.format(Locale.US, "%d:%02d", m, s)
+        } else {
+            "$seconds sn"
+        }
+
+    fun evaluate(
+        context: Context,
+        method: BrewMethod,
+        doseG: Double,
+        yieldG: Double,
+        timeSeconds: Int,
+        tastingNotes: List<TastingNote>,
+        rating: Int
+    ): DialInResult {
+        val ratio = calculateRatio(doseG, yieldG)
+        val hasSour = TastingNote.SOUR in tastingNotes
+        val hasBitter = TastingNote.BITTER in tastingNotes
+        val hasDry = TastingNote.DRY in tastingNotes
+        val hasWatery = TastingNote.WATERY in tastingNotes
+        val hasSweetOrBalanced =
+            TastingNote.BALANCED in tastingNotes || TastingNote.SWEET in tastingNotes
+
+        return if (method == BrewMethod.ESPRESSO) {
+            when {
+                timeSeconds < ESPRESSO_MIN_TIME && hasSour ->
+                    DialInResult("rec_espresso_fast_sour", context.getString(R.string.rec_espresso_fast_sour))
+                timeSeconds < ESPRESSO_MIN_TIME && hasWatery ->
+                    DialInResult("rec_espresso_fast_watery", context.getString(R.string.rec_espresso_fast_watery))
+                timeSeconds < ESPRESSO_MIN_TIME ->
+                    DialInResult("rec_espresso_fast", context.getString(R.string.rec_espresso_fast, timeSeconds))
+                timeSeconds > ESPRESSO_MAX_TIME && (hasBitter || hasDry) ->
+                    DialInResult("rec_espresso_slow_bitter", context.getString(R.string.rec_espresso_slow_bitter))
+                timeSeconds > ESPRESSO_MAX_TIME ->
+                    DialInResult("rec_espresso_slow", context.getString(R.string.rec_espresso_slow, timeSeconds))
+                ratio > ESPRESSO_MAX_RATIO && (hasBitter || hasDry) ->
+                    DialInResult("rec_espresso_high_ratio_bitter", context.getString(R.string.rec_espresso_high_ratio_bitter))
+                ratio < ESPRESSO_MIN_RATIO && hasSour ->
+                    DialInResult("rec_espresso_low_ratio_sour", context.getString(R.string.rec_espresso_low_ratio_sour))
+                hasSour ->
+                    DialInResult("rec_espresso_sour_balanced_time", context.getString(R.string.rec_espresso_sour_balanced_time))
+                hasBitter || hasDry ->
+                    DialInResult("rec_espresso_bitter_balanced_time", context.getString(R.string.rec_espresso_bitter_balanced_time))
+                rating >= 4 && hasSweetOrBalanced ->
+                    DialInResult("rec_espresso_sweet_spot", context.getString(R.string.rec_espresso_sweet_spot))
+                else ->
+                    DialInResult("rec_espresso_keep", context.getString(R.string.rec_espresso_keep))
+            }
+        } else {
+            when {
+                timeSeconds < FILTER_MIN_TIME && hasSour ->
+                    DialInResult("rec_filter_fast_sour", context.getString(R.string.rec_filter_fast_sour))
+                timeSeconds < FILTER_MIN_TIME && hasWatery ->
+                    DialInResult("rec_filter_fast_watery", context.getString(R.string.rec_filter_fast_watery))
+                timeSeconds < FILTER_MIN_TIME ->
+                    DialInResult("rec_filter_fast", context.getString(R.string.rec_filter_fast))
+                timeSeconds > FILTER_MAX_TIME && (hasBitter || hasDry) ->
+                    DialInResult("rec_filter_slow_bitter", context.getString(R.string.rec_filter_slow_bitter))
+                timeSeconds > FILTER_MAX_TIME ->
+                    DialInResult("rec_filter_slow", context.getString(R.string.rec_filter_slow))
+                ratio > FILTER_MAX_RATIO && hasWatery ->
+                    DialInResult("rec_filter_high_ratio_watery", context.getString(R.string.rec_filter_high_ratio_watery))
+                ratio < FILTER_MIN_RATIO && (hasBitter || hasDry) ->
+                    DialInResult("rec_filter_low_ratio_heavy", context.getString(R.string.rec_filter_low_ratio_heavy))
+                hasSour ->
+                    DialInResult("rec_filter_sour_balanced_time", context.getString(R.string.rec_filter_sour_balanced_time))
+                hasBitter || hasDry ->
+                    DialInResult("rec_filter_bitter_balanced_time", context.getString(R.string.rec_filter_bitter_balanced_time))
+                rating >= 4 && hasSweetOrBalanced ->
+                    DialInResult("rec_filter_sweet_spot", context.getString(R.string.rec_filter_sweet_spot))
+                else ->
+                    DialInResult("rec_filter_keep", context.getString(R.string.rec_filter_keep))
+            }
+        }
+    }
+
+    fun calculateRestingStatus(bean: Bean, nowMillis: Long = System.currentTimeMillis()): BeanRestingStatus {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val roastDate = runCatching { sdf.parse(bean.roastDate) }.getOrNull()
+            ?: return BeanRestingStatus(isResting = false, daysLeft = 0, daysSinceRoast = bean.degassingDays)
+
+        val calNow = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffMs = calNow.timeInMillis - roastDate.time
+        val daysSince = TimeUnit.MILLISECONDS.toDays(diffMs).toInt().coerceAtLeast(0)
+        val daysLeft = (bean.degassingDays - daysSince).coerceAtLeast(0)
+        return BeanRestingStatus(
+            isResting = daysLeft > 0,
+            daysLeft = daysLeft,
+            daysSinceRoast = daysSince
+        )
+    }
+
+    fun todayIso(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    fun isValidIsoDate(dateStr: String): Boolean {
+        if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(dateStr)) return false
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        return runCatching { sdf.parse(dateStr) != null }.getOrDefault(false)
+    }
+
+    fun formatTimestamp(tsMillis: Long): String =
+        SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")).format(Date(tsMillis))
+
+    fun formatDateShort(tsMillis: Long): String =
+        SimpleDateFormat("d MMM", Locale("tr", "TR")).format(Date(tsMillis))
+
+    /**
+     * Generates concise Turkish cause-and-effect summaries comparing consecutive brews
+     * of the same bean so the user sees what parameter change shifted the cup flavor.
+     */
+    fun buildShiftSummaries(
+        context: Context,
+        chronologicalLogs: List<BrewLog>
+    ): List<BrewShiftSummary> {
+        if (chronologicalLogs.size < 2) return emptyList()
+        val summaries = mutableListOf<BrewShiftSummary>()
+        for (i in 1 until chronologicalLogs.size) {
+            val prev = chronologicalLogs[i - 1]
+            val curr = chronologicalLogs[i]
+            val parts = mutableListOf<String>()
+
+            val grindDiff = curr.grindSetting - prev.grindSetting
+            if (abs(grindDiff) >= 0.01) {
+                parts.add("Öğütme ${formatNumber(prev.grindSetting)} → ${formatNumber(curr.grindSetting)}")
+            }
+            val doseDiff = curr.doseG - prev.doseG
+            if (abs(doseDiff) >= 0.01) {
+                val sign = if (doseDiff > 0) "+" else ""
+                parts.add("Doz $sign${formatNumber(doseDiff)}g")
+            }
+            val timeDiff = curr.timeSeconds - prev.timeSeconds
+            if (timeDiff != 0) {
+                val sign = if (timeDiff > 0) "+" else ""
+                parts.add("Süre $sign$timeDiff sn")
+            }
+            if (parts.isEmpty()) {
+                val ratioDiff = curr.ratio() - prev.ratio()
+                if (abs(ratioDiff) >= 0.05) {
+                    parts.add("Oran ${formatRatio(prev.ratio())} → ${formatRatio(curr.ratio())}")
+                } else {
+                    parts.add("Aynı parametrelerle tekrar")
+                }
+            }
+
+            val prevNotes = prev.actualNotesEnum().toSet()
+            val currNotes = curr.actualNotesEnum().toSet()
+            val added = currNotes - prevNotes
+            val removed = prevNotes - currNotes
+
+            val tasteChange = when {
+                TastingNote.BITTER in added && TastingNote.BITTER !in prevNotes ->
+                    "Tat acılaştı"
+                TastingNote.SOUR in added && TastingNote.SOUR !in prevNotes ->
+                    "Tat ekşileşti"
+                TastingNote.DRY in added ->
+                    "Bitiş daha kuru oldu"
+                TastingNote.WATERY in added ->
+                    "Gövde daha sulu oldu"
+                TastingNote.BALANCED in added && (TastingNote.SOUR in removed || TastingNote.BITTER in removed) ->
+                    "Ekşi/acı azaldı, fincan dengelendi"
+                TastingNote.SWEET in added ->
+                    "Tatlılık belirgin arttı"
+                TastingNote.FRUITY in added ->
+                    "Meyvemsi notalar açıldı"
+                TastingNote.CHOCOLATE in added ->
+                    "Çikolatamsı gövde öne çıktı"
+                curr.rating > prev.rating ->
+                    "Genel puan yükseldi (${prev.rating} → ${curr.rating})"
+                curr.rating < prev.rating ->
+                    "Genel puan düştü (${prev.rating} → ${curr.rating})"
+                else ->
+                    "Tat profili benzer kaldı"
+            }
+
+            val fromLabel = "#$i"
+            val toLabel = "#${i + 1}"
+            summaries.add(
+                BrewShiftSummary(
+                    fromLabel = fromLabel,
+                    toLabel = toLabel,
+                    paramChange = parts.joinToString(" · "),
+                    tasteChange = tasteChange,
+                    ratingDelta = curr.rating - prev.rating
+                )
+            )
+        }
+        return summaries.reversed()
+    }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="espresso_obsidian">#FF120E0C</color>
+    <color name="espresso_surface">#FF1C1613</color>
+    <color name="espresso_copper">#FFD4884B</color>
+    <color name="crema_text">#FFF5ECE3</color>
+    <color name="icon_background">#FF130E0A</color>
+</resources>
