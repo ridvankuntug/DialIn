@@ -35,8 +35,7 @@ class AppUpdateViewModel : ViewModel() {
 
     val currentVersionLabel: String
         get() = UpdateVersionComparator.formatCurrentVersionLabel(
-            versionName = BuildConfig.VERSION_NAME,
-            ciBuildNumber = BuildConfig.CI_BUILD_NUMBER
+            versionName = BuildConfig.VERSION_NAME
         )
 
     val configuredRepoSlug: String

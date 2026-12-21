@@ -20,19 +20,18 @@ class AppUpdateUnitTest {
 
     @Test
     fun semanticVersionComparison_detectsNewerReleases() {
-        assertTrue(UpdateVersionComparator.isRemoteNewer("v6.1", "6.0", 0))
-        assertTrue(UpdateVersionComparator.isRemoteNewer("v7.0-b1", "6.0", 12))
-        assertTrue(UpdateVersionComparator.isRemoteNewer("6.0.1", "6.0", 0))
-        assertFalse(UpdateVersionComparator.isRemoteNewer("v5.9", "6.0", 0))
-        assertFalse(UpdateVersionComparator.isRemoteNewer("v6.0", "6.0", 0))
+        assertTrue(UpdateVersionComparator.isRemoteNewer("v7.10", "7.9"))
+        assertTrue(UpdateVersionComparator.isRemoteNewer("v8.0", "7.9"))
+        assertTrue(UpdateVersionComparator.isRemoteNewer("7.9.1", "7.9"))
+        assertFalse(UpdateVersionComparator.isRemoteNewer("v7.8", "7.9"))
+        assertFalse(UpdateVersionComparator.isRemoteNewer("v7.9", "7.9"))
     }
 
     @Test
-    fun ciBuildNumberComparison_preventsInfiniteLoopOnSameVersion() {
-        assertTrue(UpdateVersionComparator.isRemoteNewer("v6.0-b1", "6.0", 0))
-        assertFalse(UpdateVersionComparator.isRemoteNewer("v6.0-b1", "6.0", 1))
-        assertTrue(UpdateVersionComparator.isRemoteNewer("v6.0-b2", "6.0", 1))
-        assertFalse(UpdateVersionComparator.isRemoteNewer("v6.0-b2", "6.0", 3))
+    fun legacyCiBuildSuffix_doesNotTriggerFalseUpdateForSameVersion() {
+        assertFalse(UpdateVersionComparator.isRemoteNewer("v7.9-b5", "7.9"))
+        assertTrue(UpdateVersionComparator.isRemoteNewer("v7.10-b1", "7.9"))
+        assertEquals("v7.9", UpdateVersionComparator.formatCurrentVersionLabel("7.9"))
     }
 
     @Test

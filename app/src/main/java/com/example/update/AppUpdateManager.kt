@@ -36,8 +36,7 @@ sealed interface AppUpdateState {
 }
 
 internal data class ParsedVersion(
-    val baseSegments: List<Int>,
-    val buildNumber: Int?
+    val baseSegments: List<Int>
 )
 
 object UpdateVersionComparator {
@@ -56,16 +55,12 @@ object UpdateVersionComparator {
     }
 
     fun formatCurrentVersionLabel(
-        versionName: String = BuildConfig.VERSION_NAME,
-        ciBuildNumber: Int = BuildConfig.CI_BUILD_NUMBER
-    ): String {
-        return if (ciBuildNumber > 0) "v$versionName-b$ciBuildNumber" else "v$versionName"
-    }
+        versionName: String = BuildConfig.VERSION_NAME
+    ): String = "v$versionName"
 
     fun isRemoteNewer(
         remoteTag: String,
-        localVersionName: String = BuildConfig.VERSION_NAME,
-        localBuildNumber: Int = BuildConfig.CI_BUILD_NUMBER
+        localVersionName: String = BuildConfig.VERSION_NAME
     ): Boolean {
         val remote = parseVersion(remoteTag) ?: return false
         val local = parseVersion(localVersionName) ?: return false
@@ -77,16 +72,14 @@ object UpdateVersionComparator {
             if (r > l) return true
             if (r < l) return false
         }
-
-        val remoteBuild = remote.buildNumber ?: 0
-        return remoteBuild > localBuildNumber
+        return false
     }
 
     internal fun parseVersion(raw: String): ParsedVersion? {
         val cleaned = raw.trim().removePrefix("v").removePrefix("V")
         if (cleaned.isEmpty()) return null
 
-        val match = Regex("""^(\d+(?:\.\d+)*)(?:[-+](?:b|build\.?)?(\d+))?.*$""", RegexOption.IGNORE_CASE)
+        val match = Regex("""^(\d+(?:\.\d+)*).*$""")
             .find(cleaned) ?: return null
 
         val baseParts = match.groupValues[1]
@@ -94,8 +87,7 @@ object UpdateVersionComparator {
             .mapNotNull { it.toIntOrNull() }
         if (baseParts.isEmpty()) return null
 
-        val buildNum = match.groupValues.getOrNull(2)?.toIntOrNull()
-        return ParsedVersion(baseSegments = baseParts, buildNumber = buildNum)
+        return ParsedVersion(baseSegments = baseParts)
     }
 }
 
@@ -119,8 +111,7 @@ object AppUpdateManager {
     suspend fun checkLatestRelease(
         context: Context,
         repoSlug: String = BuildConfig.GITHUB_UPDATE_REPO,
-        localVersionName: String = BuildConfig.VERSION_NAME,
-        localBuildNumber: Int = BuildConfig.CI_BUILD_NUMBER
+        localVersionName: String = BuildConfig.VERSION_NAME
     ): CheckUpdateResult = withContext(Dispatchers.IO) {
         if (!UpdateVersionComparator.isRepoConfigured(repoSlug)) {
             return@withContext CheckUpdateResult.NotConfigured
@@ -151,10 +142,9 @@ object AppUpdateManager {
                     }
 
                     val currentLabel = UpdateVersionComparator.formatCurrentVersionLabel(
-                        versionName = localVersionName,
-                        ciBuildNumber = localBuildNumber
+                        versionName = localVersionName
                     )
-                    if (!UpdateVersionComparator.isRemoteNewer(tagName, localVersionName, localBuildNumber)) {
+                    if (!UpdateVersionComparator.isRemoteNewer(tagName, localVersionName)) {
                         return@withContext CheckUpdateResult.UpToDate(currentLabel)
                     }
 

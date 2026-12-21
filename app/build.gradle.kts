@@ -18,11 +18,7 @@ android {
     targetSdk = 37
     val majorVersionName = 7
     val baseVersionCode = 9
-    val ciBuildNumber =
-      (project.findProperty("CI_BUILD_NUMBER") as? String)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-    val ciVersionCode =
-      (project.findProperty("CI_VERSION_CODE") as? String)?.toIntOrNull()
-    versionCode = ciVersionCode?.coerceAtLeast(baseVersionCode) ?: baseVersionCode
+    versionCode = baseVersionCode
     versionName = "$majorVersionName.$baseVersionCode"
 
     // GitHub Releases güncelleme kontrolü için repo adresi ("kullanici/repo").
@@ -34,7 +30,6 @@ android {
         ?: System.getenv("GITHUB_UPDATE_REPO")?.trim()?.takeIf { it.isNotEmpty() }
         ?: "ridvankuntug/DialIn"
     buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
-    buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuildNumber")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

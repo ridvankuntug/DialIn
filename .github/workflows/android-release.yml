@@ -102,12 +102,9 @@ jobs:
           MAJOR_NAME=$(grep -m1 'val majorVersionName =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           BASE_CODE=$(grep -m1 'val baseVersionCode =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           BASE_NAME="${MAJOR_NAME}.${BASE_CODE}"
-          CI_BUILD_NUMBER="${{ github.run_number }}"
-          CI_VERSION_CODE=$((BASE_CODE + CI_BUILD_NUMBER))
-          TAG_NAME="v${BASE_NAME}-b${CI_BUILD_NUMBER}"
+          TAG_NAME="v${BASE_NAME}"
           echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "ci_build_number=${CI_BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "ci_version_code=${CI_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${BASE_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Birim testlerini çalıştır
@@ -120,17 +117,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease --no-daemon \
-            -PGITHUB_UPDATE_REPO="${{ github.repository }}" \
-            -PCI_BUILD_NUMBER="${{ steps.version.outputs.ci_build_number }}" \
-            -PCI_VERSION_CODE="${{ steps.version.outputs.ci_version_code }}"
+            -PGITHUB_UPDATE_REPO="${{ github.repository }}"
 
       - name: Debug APK derle (PR veya release anahtarı yoksa)
         if: github.event_name == 'pull_request' || steps.signing.outputs.has_release_signing != 'true'
         run: |
           ./gradlew :app:assembleDebug --no-daemon \
-            -PGITHUB_UPDATE_REPO="${{ github.repository }}" \
-            -PCI_BUILD_NUMBER="${{ steps.version.outputs.ci_build_number }}" \
-            -PCI_VERSION_CODE="${{ steps.version.outputs.ci_version_code }}"
+            -PGITHUB_UPDATE_REPO="${{ github.repository }}"
 
       - name: APK dosyasını adlandır ve hazırla
         id: package
