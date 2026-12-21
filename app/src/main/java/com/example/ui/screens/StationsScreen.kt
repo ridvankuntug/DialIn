@@ -70,9 +70,9 @@ import com.example.data.model.Bean
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
-import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.PhotoAttachmentRow
+import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
@@ -103,6 +103,7 @@ fun StationsScreen(
         threshold: Int,
         descalingThreshold: Int,
         grinderCleanThreshold: Int,
+        photoId: String,
         photoData: String
     ) -> Unit,
     onShowMessage: (String) -> Unit = {}
@@ -256,7 +257,7 @@ fun StationsScreen(
                 editingStation = null
             },
             onError = onShowMessage,
-            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoData ->
+            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData ->
                 onSaveStation(
                     editingStation?.id,
                     name,
@@ -267,6 +268,7 @@ fun StationsScreen(
                     groupThresh,
                     descaleThresh,
                     grinderThresh,
+                    photoId,
                     photoData
                 )
                 showCreate = false
@@ -345,9 +347,10 @@ private fun StationCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    if (station.photoData.isNotBlank()) {
-                        Base64PhotoThumbnail(
-                            photoData = station.photoData,
+                    if (station.hasAnyPhoto()) {
+                        SmartPhotoThumbnail(
+                            photoId = station.photoId,
+                            legacyPhotoData = station.photoData,
                             contentDescription = station.name,
                             size = 54.dp,
                             cornerRadius = 12.dp
@@ -567,7 +570,7 @@ private fun StationFormDialog(
     existing: BrewStation?,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
-    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String) -> Unit
+    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String, String) -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: BrewMethod.ESPRESSO) }
@@ -585,6 +588,7 @@ private fun StationFormDialog(
     }
     var thresholdEdited by remember(existing) { mutableStateOf(existing != null) }
     var descaleEdited by remember(existing) { mutableStateOf(existing != null) }
+    var photoId by remember(existing) { mutableStateOf(existing?.photoId.orEmpty()) }
     var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
 
     AlertDialog(
@@ -677,8 +681,12 @@ private fun StationFormDialog(
                 }
                 PhotoAttachmentRow(
                     label = stringResource(R.string.photo_station_label),
-                    photoData = photoData,
-                    onPhotoChanged = { photoData = it },
+                    photoId = photoId,
+                    legacyPhotoData = photoData,
+                    onPhotoChanged = { newId, newLegacy ->
+                        photoId = newId
+                        photoData = newLegacy
+                    },
                     onError = onError,
                     testTag = "station_photo_attach_button"
                 )
@@ -735,6 +743,7 @@ private fun StationFormDialog(
                         thresholdText.toIntOrNull()?.coerceIn(0, 1000) ?: defaultGroup,
                         descaleText.toIntOrNull()?.coerceIn(0, 2000) ?: defaultDescale,
                         grinderCleanText.toIntOrNull()?.coerceIn(0, 2000) ?: 100,
+                        photoId,
                         photoData
                     )
                 },

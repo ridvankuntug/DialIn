@@ -17,7 +17,7 @@ android {
     minSdk = 24
     targetSdk = 37
     val majorVersionName = 7
-    val baseVersionCode = 11
+    val baseVersionCode = 12
     versionCode = baseVersionCode
     versionName = "$majorVersionName.$baseVersionCode"
 

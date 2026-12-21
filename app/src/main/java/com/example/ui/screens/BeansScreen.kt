@@ -69,9 +69,9 @@ import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.PerkUpFlavorCatalog
-import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.PhotoAttachmentRow
+import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
 import com.example.ui.components.TastingNoteSelector
@@ -110,6 +110,7 @@ fun BeansScreen(
         variety: String,
         process: String,
         altitude: String,
+        photoId: String,
         photoData: String,
         remainingWeightG: Double?
     ) -> Unit,
@@ -319,7 +320,7 @@ fun BeansScreen(
                 editingBean = null
             },
             onError = onShowMessage,
-            onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoData, remainingG ->
+            onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoId, photoData, remainingG ->
                 onSaveBean(
                     editingBean?.id,
                     name,
@@ -334,6 +335,7 @@ fun BeansScreen(
                     variety,
                     process,
                     altitude,
+                    photoId,
                     photoData,
                     remainingG
                 )
@@ -398,9 +400,10 @@ private fun BeanCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    if (bean.photoData.isNotBlank()) {
-                        Base64PhotoThumbnail(
-                            photoData = bean.photoData,
+                    if (bean.hasAnyPhoto()) {
+                        SmartPhotoThumbnail(
+                            photoId = bean.photoId,
+                            legacyPhotoData = bean.photoData,
                             contentDescription = bean.name,
                             size = 52.dp,
                             cornerRadius = 12.dp
@@ -561,7 +564,7 @@ private fun BeanFormDialog(
     defaultStationId: String?,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
-    onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String, String, Double?) -> Unit
+    onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String, String, String, Double?) -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var roaster by remember(existing) { mutableStateOf(existing?.roaster.orEmpty()) }
@@ -579,6 +582,7 @@ private fun BeanFormDialog(
     var variety by remember(existing) { mutableStateOf(existing?.variety.orEmpty()) }
     var process by remember(existing) { mutableStateOf(existing?.process.orEmpty()) }
     var altitude by remember(existing) { mutableStateOf(existing?.altitude.orEmpty()) }
+    var photoId by remember(existing) { mutableStateOf(existing?.photoId.orEmpty()) }
     var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
     var notes by remember(existing) { mutableStateOf(existing?.expectedTastingNotes?.toSet() ?: emptySet()) }
 
@@ -767,8 +771,12 @@ private fun BeanFormDialog(
                 }
                 PhotoAttachmentRow(
                     label = stringResource(R.string.photo_bean_label),
-                    photoData = photoData,
-                    onPhotoChanged = { photoData = it },
+                    photoId = photoId,
+                    legacyPhotoData = photoData,
+                    onPhotoChanged = { newId, newLegacy ->
+                        photoId = newId
+                        photoData = newLegacy
+                    },
                     onError = onError,
                     testTag = "bean_photo_attach_button"
                 )
@@ -806,6 +814,7 @@ private fun BeanFormDialog(
                         variety,
                         process,
                         altitude,
+                        photoId,
                         photoData,
                         editedRem
                     )

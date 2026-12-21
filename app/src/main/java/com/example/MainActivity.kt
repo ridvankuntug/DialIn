@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,11 +88,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
+import com.example.data.LocalPhotoStore
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
 import com.example.data.signOutFromApp
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.DialInPhotoEnv
+import com.example.ui.components.LocalDialInPhotoEnv
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BeansScreen
 import com.example.ui.screens.HistoryScreen
@@ -213,11 +217,12 @@ private fun AuthenticatedApp(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val repository = remember(context) { DialInRepository(context) }
+    val localPhotoStore = remember(context) { LocalPhotoStore(context) }
 
     val vm: DialInViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
-            initializer { DialInViewModel(currentUserId, repository) }
+            initializer { DialInViewModel(currentUserId, repository, localPhotoStore) }
         }
     )
 
@@ -229,6 +234,9 @@ private fun AuthenticatedApp(
     val stationsState by vm.stationsState.collectAsStateWithLifecycle()
     val beansState by vm.beansState.collectAsStateWithLifecycle()
     val logsState by vm.brewLogsState.collectAsStateWithLifecycle()
+    val photoRelays by vm.photoRelaysState.collectAsStateWithLifecycle()
+    val photoRequests by vm.photoRequestsState.collectAsStateWithLifecycle()
+    val localPhotoVersion by vm.localPhotoChangeVersion.collectAsStateWithLifecycle()
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
     val activeStationId by vm.activeStationId.collectAsStateWithLifecycle()
     val selectedBeanId by vm.selectedBeanId.collectAsStateWithLifecycle()
@@ -266,6 +274,27 @@ private fun AuthenticatedApp(
         )
     }
 
+    val photoEnv = remember(
+        household?.id,
+        localPhotoStore,
+        photoRelays,
+        photoRequests,
+        localPhotoVersion
+    ) {
+        DialInPhotoEnv(
+            householdId = household?.id.orEmpty(),
+            localPhotoStore = localPhotoStore,
+            relaysById = photoRelays.associateBy { it.photoId.ifBlank { it.id } },
+            requestsById = photoRequests.associateBy { it.photoId.ifBlank { it.id } },
+            localVersion = localPhotoVersion,
+            onRetryPhotoRequest = { pid ->
+                vm.retryPhotoRequest(pid)
+                vm.emitMessage(context.getString(R.string.photo_unavailable_retry_msg))
+            }
+        )
+    }
+
+    CompositionLocalProvider(LocalDialInPhotoEnv provides photoEnv) {
     Scaffold(
         containerColor = EspressoObsidian,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -398,7 +427,7 @@ private fun AuthenticatedApp(
                                             onSelectBean = { vm.selectBean(it) },
                                             onGoToStations = { vm.selectTab(MainTab.STATIONS) },
                                             onGoToBeans = { vm.selectTab(MainTab.BEANS) },
-                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, grindPhoto, notes, rating, text ->
+                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, grindPhotoId, grindPhoto, notes, rating, text ->
                                                 vm.logBrew(
                                                     context = context,
                                                     station = st,
@@ -408,6 +437,7 @@ private fun AuthenticatedApp(
                                                     timeSeconds = time,
                                                     grindSetting = grind,
                                                     waterTempC = temp,
+                                                    grindPhotoId = grindPhotoId,
                                                     grindPhotoData = grindPhoto,
                                                     tastingNotes = notes,
                                                     rating = rating,
@@ -432,7 +462,7 @@ private fun AuthenticatedApp(
                                             stations = stations,
                                             brewLogs = brewLogs,
                                             activeStation = activeStation,
-                                            onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoData, remainingG ->
+                                            onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoId, photoData, remainingG ->
                                                 vm.saveBean(
                                                     context = context,
                                                     existingId = existingId,
@@ -448,6 +478,7 @@ private fun AuthenticatedApp(
                                                     variety = variety,
                                                     process = process,
                                                     altitude = altitude,
+                                                    photoId = photoId,
                                                     photoData = photoData,
                                                     remainingWeightG = remainingG
                                                 )
@@ -476,7 +507,7 @@ private fun AuthenticatedApp(
                                             onDeleteStation = { stationId ->
                                                 vm.deleteStation(context, stationId)
                                             },
-                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoData ->
+                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoId, photoData ->
                                                 vm.saveStation(
                                                     context = context,
                                                     existingId = existingId,
@@ -488,6 +519,7 @@ private fun AuthenticatedApp(
                                                     maintenanceThreshold = threshold,
                                                     descalingThreshold = descaleThresh,
                                                     grinderCleanThreshold = grinderThresh,
+                                                    photoId = photoId,
                                                     photoData = photoData
                                                 )
                                             },
@@ -508,7 +540,7 @@ private fun AuthenticatedApp(
                                                 vm.toggleSweetSpot(context, beanId, logId, pin)
                                             },
                                             onUseRecipe = { log -> vm.preloadRecipeForLog(log) },
-                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, photoData, notes, rating, text ->
+                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, grindPhotoId, photoData, notes, rating, text ->
                                                 vm.updateBrewLog(
                                                     context = context,
                                                     log = log,
@@ -519,6 +551,7 @@ private fun AuthenticatedApp(
                                                     grindSetting = grind,
                                                     waterTempC = temp,
                                                     clearWaterTemp = clearTemp,
+                                                    grindPhotoId = grindPhotoId,
                                                     grindPhotoData = photoData,
                                                     tastingNotes = notes,
                                                     rating = rating,
@@ -633,6 +666,7 @@ private fun AuthenticatedApp(
                 }
             }
         }
+    }
     }
 
     // Deep-link confirmation dialog when user is already inside another household

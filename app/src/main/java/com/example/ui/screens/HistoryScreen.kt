@@ -72,12 +72,12 @@ import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
 import com.example.data.model.HouseholdMember
 import com.example.data.model.PerkUpFlavorCatalog
-import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.NumericStepperCard
 import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.RecipeShareHelper
+import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -112,6 +112,7 @@ fun HistoryScreen(
         grindSetting: Double,
         waterTempC: Double?,
         clearWaterTemp: Boolean,
+        grindPhotoId: String?,
         grindPhotoData: String?,
         tastingNotes: List<String>,
         rating: Int,
@@ -392,7 +393,7 @@ fun HistoryScreen(
             grindUnit = station?.grindUnitEnum() ?: GrindUnit.CLICK,
             onDismiss = { editingLog = null },
             onError = onShowMessage,
-            onSave = { dose, yield, time, grind, temp, clearTemp, photoData, notesList, rating, text ->
+            onSave = { dose, yield, time, grind, temp, clearTemp, photoId, photoData, notesList, rating, text ->
                 onUpdateLog(
                     log,
                     station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO,
@@ -402,6 +403,7 @@ fun HistoryScreen(
                     grind,
                     temp,
                     clearTemp,
+                    photoId,
                     photoData,
                     notesList,
                     rating,
@@ -517,9 +519,10 @@ private fun HistoryLogCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (log.grindPhotoData.isNotBlank()) {
-                        Base64PhotoThumbnail(
-                            photoData = log.grindPhotoData,
+                    if (log.hasAnyGrindPhoto()) {
+                        SmartPhotoThumbnail(
+                            photoId = log.grindPhotoId,
+                            legacyPhotoData = log.grindPhotoData,
                             contentDescription = stringResource(R.string.photo_grind_label),
                             size = 44.dp,
                             cornerRadius = 8.dp
@@ -685,7 +688,7 @@ private fun EditBrewLogDialog(
     grindUnit: GrindUnit,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
-    onSave: (Double, Double, Int, Double, Double?, Boolean, String, List<String>, Int, String) -> Unit
+    onSave: (Double, Double, Int, Double, Double?, Boolean, String, String, List<String>, Int, String) -> Unit
 ) {
     var doseG by remember(log) { mutableDoubleStateOf(log.doseG) }
     var yieldG by remember(log) { mutableDoubleStateOf(log.yieldG) }
@@ -693,6 +696,7 @@ private fun EditBrewLogDialog(
     var grindSetting by remember(log) { mutableDoubleStateOf(log.grindSetting) }
     var useTemp by remember(log) { mutableStateOf(log.waterTempC != null) }
     var waterTempC by remember(log) { mutableDoubleStateOf(log.waterTempC ?: if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoId by remember(log) { mutableStateOf(log.grindPhotoId) }
     var grindPhotoData by remember(log) { mutableStateOf(log.grindPhotoData) }
     var tastingNotes by remember(log) { mutableStateOf(log.tastingNotes.toSet()) }
     var rating by remember(log) { mutableIntStateOf(log.rating) }
@@ -805,8 +809,12 @@ private fun EditBrewLogDialog(
                 }
                 PhotoAttachmentRow(
                     label = stringResource(R.string.photo_grind_label),
-                    photoData = grindPhotoData,
-                    onPhotoChanged = { grindPhotoData = it },
+                    photoId = grindPhotoId,
+                    legacyPhotoData = grindPhotoData,
+                    onPhotoChanged = { newId, newLegacy ->
+                        grindPhotoId = newId
+                        grindPhotoData = newLegacy
+                    },
                     onError = onError,
                     testTag = "edit_grind_photo_button"
                 )
@@ -839,6 +847,7 @@ private fun EditBrewLogDialog(
                         grindSetting,
                         if (useTemp) waterTempC else null,
                         clearTemp,
+                        grindPhotoId,
                         grindPhotoData,
                         tastingNotes.toList(),
                         rating,

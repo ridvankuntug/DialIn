@@ -461,3 +461,147 @@ test("Owner can atomically delete entire household including beans and member lo
   await assertSucceeds(deleteBatch.commit());
 });
 
+test("Devices, transient photoRelay, and photoRequests rules enforce household membership and bounds", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const now = pastTs(4000);
+  const sampleDataUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+  });
+
+  const ownerHouse = ownerDb.collection("households").doc(HOUSE_ID);
+  const memberHouse = memberDb.collection("households").doc(HOUSE_ID);
+  const outsiderHouse = outsiderDb.collection("households").doc(HOUSE_ID);
+
+  // Device registration
+  await assertSucceeds(
+    ownerHouse.collection("devices").doc("dev_owner_1").set({
+      deviceId: "dev_owner_1",
+      uid: OWNER_UID,
+      platform: "android",
+      lastSeenAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberHouse.collection("devices").doc("dev_owner_1").update({
+      lastSeenAt: pastTs(1000),
+      updatedAt: pastTs(1000),
+    })
+  );
+  await assertSucceeds(
+    memberHouse.collection("devices").doc("dev_member_1").set({
+      deviceId: "dev_member_1",
+      uid: MEMBER_UID,
+      platform: "android",
+      lastSeenAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    outsiderHouse.collection("devices").doc("dev_out").set({
+      deviceId: "dev_out",
+      uid: OUTSIDER_UID,
+      platform: "android",
+      lastSeenAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Station/Bean with photoId
+  await assertSucceeds(
+    ownerHouse.collection("stations").doc("st_p").set({
+      name: "Bar",
+      method: "ESPRESSO",
+      machineName: "Makine",
+      grinderName: "Değirmen",
+      grindUnit: "click",
+      shotCount: 0,
+      maintenanceThreshold: 50,
+      photoId: "ph_station_1",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    ownerHouse.collection("beans").doc("bn_p").set({
+      name: "Kenya",
+      roaster: "Roaster",
+      method: "FILTER",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 250,
+      degassingDays: 4,
+      expectedTastingNotes: ["fruity"],
+      photoId: "ph_bean_1",
+      restockCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // PhotoRelay create, ACK update, outsider block, and cleanup delete
+  await assertSucceeds(
+    ownerHouse.collection("photoRelay").doc("ph_bean_1").set({
+      photoId: "ph_bean_1",
+      uploaderUid: OWNER_UID,
+      uploaderDeviceId: "dev_owner_1",
+      dataUri: sampleDataUri,
+      targetDeviceIds: ["dev_owner_1", "dev_member_1"],
+      ackedDeviceIds: ["dev_owner_1"],
+      expiresAtMs: Date.now() + 14 * 86400 * 1000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(outsiderHouse.collection("photoRelay").doc("ph_bean_1").get());
+  await assertFails(
+    ownerHouse.collection("photoRelay").doc("ph_bad").set({
+      photoId: "ph_bad",
+      uploaderUid: OWNER_UID,
+      uploaderDeviceId: "dev_owner_1",
+      dataUri: "not-a-jpeg-data-uri",
+      targetDeviceIds: ["dev_owner_1"],
+      ackedDeviceIds: ["dev_owner_1"],
+      expiresAtMs: Date.now() + 1000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    memberHouse.collection("photoRelay").doc("ph_bean_1").update({
+      ackedDeviceIds: ["dev_owner_1", "dev_member_1"],
+      updatedAt: pastTs(500),
+    })
+  );
+  await assertSucceeds(memberHouse.collection("photoRelay").doc("ph_bean_1").delete());
+
+  // PhotoRequest create, claim lock update, and delete
+  await assertSucceeds(
+    memberHouse.collection("photoRequests").doc("ph_bean_1").set({
+      photoId: "ph_bean_1",
+      requesterDeviceIds: ["dev_member_1"],
+      status: "PENDING",
+      claimDeviceId: "",
+      claimExpiresAtMs: 0,
+      missingConfirmDeviceIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    ownerHouse.collection("photoRequests").doc("ph_bean_1").update({
+      status: "CLAIMED",
+      claimDeviceId: "dev_owner_1",
+      claimExpiresAtMs: Date.now() + 120000,
+      updatedAt: pastTs(200),
+    })
+  );
+  await assertFails(outsiderHouse.collection("photoRequests").doc("ph_bean_1").get());
+  await assertSucceeds(ownerHouse.collection("photoRequests").doc("ph_bean_1").delete());
+});
+
+

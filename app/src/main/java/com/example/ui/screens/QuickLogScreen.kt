@@ -112,6 +112,7 @@ fun QuickLogScreen(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoId: String,
         grindPhotoData: String,
         tastingNotes: List<String>,
         rating: Int,
@@ -196,6 +197,7 @@ fun QuickLogScreen(
     }
     var useTemp by remember(method) { mutableStateOf(method == BrewMethod.FILTER) }
     var waterTempC by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoId by remember { mutableStateOf("") }
     var grindPhotoData by remember { mutableStateOf("") }
     var actualNotes by remember { mutableStateOf(setOf<String>()) }
     var rating by remember { mutableIntStateOf(4) }
@@ -752,11 +754,15 @@ fun QuickLogScreen(
             )
         }
 
-        // Optional Grind Setting Photo (Zero-Permission Photo Picker)
+        // Optional Grind Setting Photo (Camera or Zero-Permission Photo Picker)
         PhotoAttachmentRow(
             label = stringResource(R.string.photo_grind_label),
-            photoData = grindPhotoData,
-            onPhotoChanged = { grindPhotoData = it },
+            photoId = grindPhotoId,
+            legacyPhotoData = grindPhotoData,
+            onPhotoChanged = { newId, newLegacy ->
+                grindPhotoId = newId
+                grindPhotoData = newLegacy
+            },
             onError = onShowMessage,
             testTag = "log_grind_photo_button"
         )
@@ -855,6 +861,7 @@ fun QuickLogScreen(
                     timeSeconds,
                     grindSetting,
                     if (useTemp) waterTempC else null,
+                    grindPhotoId,
                     grindPhotoData,
                     actualNotes.toList(),
                     rating,
@@ -863,6 +870,7 @@ fun QuickLogScreen(
                 actualNotes = emptySet()
                 rating = 4
                 notesText = ""
+                grindPhotoId = ""
                 grindPhotoData = ""
             },
             enabled = !isBusy,

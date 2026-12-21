@@ -197,6 +197,7 @@ data class BrewStation(
     val descalingThreshold: Int = 200,
     val grinderCleanCount: Int = 0,
     val grinderCleanThreshold: Int = 100,
+    val photoId: String = "",
     val photoData: String = "",
     @ServerTimestamp val lastCleanedAt: Timestamp? = null,
     @ServerTimestamp val lastDescaledAt: Timestamp? = null,
@@ -206,6 +207,7 @@ data class BrewStation(
 ) {
     fun methodEnum(): BrewMethod = BrewMethod.fromWire(method)
     fun grindUnitEnum(): GrindUnit = GrindUnit.fromWire(grindUnit)
+    fun hasAnyPhoto(): Boolean = photoId.isNotBlank() || photoData.isNotBlank()
     fun needsGroupClean(): Boolean = maintenanceThreshold > 0 && shotCount >= maintenanceThreshold
     fun needsDescaling(): Boolean = descalingThreshold > 0 && descalingCount >= descalingThreshold
     fun needsGrinderClean(): Boolean = grinderCleanThreshold > 0 && grinderCleanCount >= grinderCleanThreshold
@@ -229,6 +231,7 @@ data class Bean(
     val variety: String = "",
     val process: String = "",
     val altitude: String = "",
+    val photoId: String = "",
     val photoData: String = "",
     val restockCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -237,6 +240,7 @@ data class Bean(
     fun methodEnum(): BrewMethod = BrewMethod.fromWire(method)
     fun expectedNotesEnum(): List<TastingNote> =
         expectedTastingNotes.mapNotNull { TastingNote.fromKey(it) }
+    fun hasAnyPhoto(): Boolean = photoId.isNotBlank() || photoData.isNotBlank()
     fun hasOriginInfo(): Boolean =
         region.isNotBlank() || variety.isNotBlank() || process.isNotBlank() || altitude.isNotBlank()
     fun originSummary(): String =
@@ -264,6 +268,7 @@ data class BrewLog(
     val timeSeconds: Int = 28,
     val grindSetting: Double = 10.0,
     val waterTempC: Double? = null,
+    val grindPhotoId: String = "",
     val grindPhotoData: String = "",
     val tastingNotes: List<String> = emptyList(),
     val rating: Int = 3,
@@ -274,9 +279,64 @@ data class BrewLog(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun ratio(): Double = if (doseG > 0.0) yieldG / doseG else 0.0
+    fun hasAnyGrindPhoto(): Boolean = grindPhotoId.isNotBlank() || grindPhotoData.isNotBlank()
     fun actualNotesEnum(): List<TastingNote> =
         tastingNotes.mapNotNull { TastingNote.fromKey(it) }
 }
+
+object PhotoRequestStatus {
+    const val PENDING = "PENDING"
+    const val CLAIMED = "CLAIMED"
+    const val UNAVAILABLE = "UNAVAILABLE"
+}
+
+enum class PhotoVisualState {
+    NONE,
+    LOCAL_READY,
+    LEGACY_BASE64,
+    SYNCING,
+    UNAVAILABLE
+}
+
+@Keep
+@IgnoreExtraProperties
+data class HouseholdDevice(
+    @DocumentId val id: String = "",
+    val deviceId: String = "",
+    val uid: String = "",
+    val platform: String = "android",
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PhotoRelayDoc(
+    @DocumentId val id: String = "",
+    val photoId: String = "",
+    val uploaderUid: String = "",
+    val uploaderDeviceId: String = "",
+    val dataUri: String = "",
+    val targetDeviceIds: List<String> = emptyList(),
+    val ackedDeviceIds: List<String> = emptyList(),
+    val expiresAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PhotoRequestDoc(
+    @DocumentId val id: String = "",
+    val photoId: String = "",
+    val requesterDeviceIds: List<String> = emptyList(),
+    val status: String = PhotoRequestStatus.PENDING,
+    val claimDeviceId: String = "",
+    val claimExpiresAtMs: Long = 0L,
+    val missingConfirmDeviceIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>

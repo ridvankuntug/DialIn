@@ -9,15 +9,20 @@ import com.example.data.DialInEngine
 import com.example.data.DialInRepository
 import com.example.data.DialInResult
 import com.example.data.InviteCodeNotFoundException
+import com.example.data.LocalPhotoStore
 import com.example.data.MaintenanceNotificationHelper
 import com.example.data.MaintenanceType
+import com.example.data.PhotoSyncCoordinator
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
 import com.example.data.model.Household
+import com.example.data.model.HouseholdDevice
 import com.example.data.model.HouseholdMember
+import com.example.data.model.PhotoRelayDoc
+import com.example.data.model.PhotoRequestDoc
 import com.example.data.model.TastingNote
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
@@ -93,8 +98,15 @@ enum class BusyAction {
 @OptIn(ExperimentalCoroutinesApi::class)
 class DialInViewModel(
     val userId: String,
-    private val repository: DialInRepository
+    private val repository: DialInRepository,
+    val localPhotoStore: LocalPhotoStore? = null
 ) : ViewModel() {
+
+    private val photoSyncCoordinator: PhotoSyncCoordinator? =
+        localPhotoStore?.let { PhotoSyncCoordinator(userId, repository, it) }
+
+    val localPhotoChangeVersion: StateFlow<Int> =
+        localPhotoStore?.localChangeVersion ?: MutableStateFlow(0).asStateFlow()
 
     private val _selectedTab = MutableStateFlow(MainTab.LOG)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -242,9 +254,107 @@ class DialInViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val devicesState: StateFlow<List<HouseholdDevice>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
+            if (hid.isNullOrBlank()) flowOf(emptyList())
+            else repository.observeHouseholdDevices(hid)
+                .retryOnTransientPermissionDenied()
+                .catch { error ->
+                    val fsErr = findFirestoreException(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val photoRelaysState: StateFlow<List<PhotoRelayDoc>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
+            if (hid.isNullOrBlank()) flowOf(emptyList())
+            else repository.observePhotoRelays(hid)
+                .retryOnTransientPermissionDenied()
+                .catch { error ->
+                    val fsErr = findFirestoreException(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val photoRequestsState: StateFlow<List<PhotoRequestDoc>> = activeStreamTarget
+        .flatMapLatest { (hid, _) ->
+            if (hid.isNullOrBlank()) flowOf(emptyList())
+            else repository.observePhotoRequests(hid)
+                .retryOnTransientPermissionDenied()
+                .catch { error ->
+                    val fsErr = findFirestoreException(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     init {
         viewModelScope.launch {
             repository.ensureUserProfile()
+        }
+
+        if (photoSyncCoordinator != null) {
+            viewModelScope.launch {
+                val coreFlow = combine(
+                    effectiveHouseholdId,
+                    stationsState,
+                    beansState,
+                    brewLogsState,
+                    membersState
+                ) { hid, stationsUi, beansUi, logsUi, members ->
+                    CoreSyncSnapshot(hid, stationsUi, beansUi, logsUi, members)
+                }
+                val relayFlow = combine(
+                    devicesState,
+                    photoRelaysState,
+                    photoRequestsState
+                ) { devices, relays, requests ->
+                    Triple(devices, relays, requests)
+                }
+                combine(coreFlow, relayFlow) { core, relayTriple ->
+                    core to relayTriple
+                }.collect { (core, relayTriple) ->
+                    val hid = core.householdId
+                    if (hid.isNullOrBlank()) return@collect
+                    val stations = (core.stationsUi as? UiState.Success)?.data.orEmpty()
+                    val beans = (core.beansUi as? UiState.Success)?.data.orEmpty()
+                    val logs = (core.logsUi as? UiState.Success)?.data.orEmpty()
+                    val memberUids = core.members.map { it.uid }.filter { it.isNotBlank() }.toSet()
+                    val allDataLoaded = core.stationsUi is UiState.Success &&
+                        core.beansUi is UiState.Success &&
+                        core.logsUi is UiState.Success
+                    try {
+                        photoSyncCoordinator.syncHouseholdSnapshot(
+                            householdId = hid,
+                            stations = stations,
+                            beans = beans,
+                            brewLogs = logs,
+                            devices = relayTriple.first,
+                            relays = relayTriple.second,
+                            requests = relayTriple.third,
+                            allDataLoaded = allDataLoaded,
+                            memberUids = memberUids
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Ignore transient sync cycle error; next snapshot or retry recovers cleanly.
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryPhotoRequest(photoId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        val coordinator = photoSyncCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.retryPhotoRequest(hid, photoId)
         }
     }
 
@@ -452,9 +562,10 @@ class DialInViewModel(
         val house = (householdState.value as? UiState.Success)?.data ?: _optimisticHousehold.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.leaveHousehold(house)
+            val res = repository.leaveHousehold(house, photoSyncCoordinator?.deviceId)
             _isBusy.value = false
             res.onSuccess {
+                localPhotoStore?.deleteAllPhotosForHousehold(house.id)
                 _optimisticHousehold.value = null
                 _activeStationId.value = null
                 _selectedBeanId.value = null
@@ -475,6 +586,7 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess {
+                localPhotoStore?.deleteAllPhotosForHousehold(house.id)
                 if (effectiveHouseholdId.value == house.id || targetHousehold == null) {
                     _optimisticHousehold.value = null
                     _activeStationId.value = null
@@ -502,6 +614,7 @@ class DialInViewModel(
         maintenanceThreshold: Int,
         descalingThreshold: Int = 200,
         grinderCleanThreshold: Int = 100,
+        photoId: String = "",
         photoData: String = "",
         fromWizard: Boolean = false,
         onSuccess: () -> Unit = {}
@@ -511,6 +624,9 @@ class DialInViewModel(
             emitMessage(context.getString(R.string.stations_validation_error))
             return
         }
+        val oldPhotoId = existingId?.let { id ->
+            (stationsState.value as? UiState.Success)?.data?.firstOrNull { it.id == id }?.photoId
+        }.orEmpty()
         viewModelScope.launch {
             _isBusy.value = true
             _busyAction.value = BusyAction.SAVING_STATION
@@ -525,11 +641,19 @@ class DialInViewModel(
                 maintenanceThreshold = maintenanceThreshold,
                 descalingThreshold = descalingThreshold,
                 grinderCleanThreshold = grinderCleanThreshold,
+                photoId = photoId,
                 photoData = photoData
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess { id ->
+                if (photoId.isNotBlank() && photoId != oldPhotoId) {
+                    photoSyncCoordinator?.publishNewPhotoIfNeeded(hid, photoId, devicesState.value)
+                }
+                if (oldPhotoId.isNotBlank() && oldPhotoId != photoId) {
+                    repository.cleanupPhotoArtifacts(hid, oldPhotoId)
+                    localPhotoStore?.deletePhoto(oldPhotoId)
+                }
                 _activeStationId.value = id
                 if (fromWizard) {
                     _wizardCreatedMethod.value = method
@@ -545,6 +669,8 @@ class DialInViewModel(
 
     fun deleteStation(context: Context, stationId: String) {
         val hid = effectiveHouseholdId.value ?: return
+        val oldPhotoId = (stationsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == stationId }?.photoId.orEmpty()
         viewModelScope.launch {
             _isBusy.value = true
             _busyAction.value = BusyAction.DELETING_STATION
@@ -552,6 +678,10 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess {
+                if (oldPhotoId.isNotBlank()) {
+                    repository.cleanupPhotoArtifacts(hid, oldPhotoId)
+                    localPhotoStore?.deletePhoto(oldPhotoId)
+                }
                 if (_activeStationId.value == stationId) {
                     _activeStationId.value = null
                 }
@@ -602,6 +732,7 @@ class DialInViewModel(
         variety: String = "",
         process: String = "",
         altitude: String = "",
+        photoId: String = "",
         photoData: String = "",
         remainingWeightG: Double? = null,
         fromWizard: Boolean = false,
@@ -612,6 +743,9 @@ class DialInViewModel(
             emitMessage(context.getString(R.string.beans_validation_error))
             return
         }
+        val oldPhotoId = existingId?.let { id ->
+            (beansState.value as? UiState.Success)?.data?.firstOrNull { it.id == id }?.photoId
+        }.orEmpty()
         viewModelScope.launch {
             _isBusy.value = true
             _busyAction.value = BusyAction.SAVING_BEAN
@@ -630,12 +764,20 @@ class DialInViewModel(
                 variety = variety,
                 process = process,
                 altitude = altitude,
+                photoId = photoId,
                 photoData = photoData,
                 remainingWeightG = remainingWeightG
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess { id ->
+                if (photoId.isNotBlank() && photoId != oldPhotoId) {
+                    photoSyncCoordinator?.publishNewPhotoIfNeeded(hid, photoId, devicesState.value)
+                }
+                if (oldPhotoId.isNotBlank() && oldPhotoId != photoId) {
+                    repository.cleanupPhotoArtifacts(hid, oldPhotoId)
+                    localPhotoStore?.deletePhoto(oldPhotoId)
+                }
                 _selectedBeanId.value = id
                 if (fromWizard) {
                     _showSetupWizard.value = false
@@ -677,6 +819,7 @@ class DialInViewModel(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoId: String = "",
         grindPhotoData: String = "",
         tastingNotes: List<String>,
         rating: Int,
@@ -706,6 +849,7 @@ class DialInViewModel(
                 timeSeconds = timeSeconds,
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
+                grindPhotoId = grindPhotoId,
                 grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
                 rating = rating,
@@ -716,6 +860,9 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess { logId ->
+                if (grindPhotoId.isNotBlank()) {
+                    photoSyncCoordinator?.publishNewPhotoIfNeeded(hid, grindPhotoId, devicesState.value)
+                }
                 val newShots = station.shotCount + 1
                 val newDescale = station.descalingCount + 1
                 val newGrinder = station.grinderCleanCount + 1
@@ -768,6 +915,7 @@ class DialInViewModel(
         grindSetting: Double,
         waterTempC: Double?,
         clearWaterTemp: Boolean = false,
+        grindPhotoId: String? = null,
         grindPhotoData: String? = null,
         tastingNotes: List<String>,
         rating: Int,
@@ -798,6 +946,7 @@ class DialInViewModel(
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
                 clearWaterTemp = clearWaterTemp,
+                grindPhotoId = grindPhotoId,
                 grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
                 rating = rating,
@@ -807,8 +956,18 @@ class DialInViewModel(
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
-            res.onSuccess { onSuccess() }
-                .onFailure { emitMessage(context.getString(R.string.error_generic)) }
+            res.onSuccess {
+                if (grindPhotoId != null && grindPhotoId != log.grindPhotoId) {
+                    if (grindPhotoId.isNotBlank()) {
+                        photoSyncCoordinator?.publishNewPhotoIfNeeded(hid, grindPhotoId, devicesState.value)
+                    }
+                    if (log.grindPhotoId.isNotBlank()) {
+                        repository.cleanupPhotoArtifacts(hid, log.grindPhotoId)
+                        localPhotoStore?.deletePhoto(log.grindPhotoId)
+                    }
+                }
+                onSuccess()
+            }.onFailure { emitMessage(context.getString(R.string.error_generic)) }
         }
     }
 
@@ -840,6 +999,10 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess {
+                if (log.grindPhotoId.isNotBlank()) {
+                    repository.cleanupPhotoArtifacts(hid, log.grindPhotoId)
+                    localPhotoStore?.deletePhoto(log.grindPhotoId)
+                }
                 if (_lastSavedFeedback.value?.logId == log.id) {
                     _lastSavedFeedback.value = null
                 }
@@ -879,3 +1042,11 @@ class DialInViewModel(
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
 }
+
+private data class CoreSyncSnapshot(
+    val householdId: String?,
+    val stationsUi: UiState<List<BrewStation>>,
+    val beansUi: UiState<List<Bean>>,
+    val logsUi: UiState<List<BrewLog>>,
+    val members: List<HouseholdMember> = emptyList()
+)

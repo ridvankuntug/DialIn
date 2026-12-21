@@ -8,9 +8,13 @@ import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
 import com.example.data.model.Household
+import com.example.data.model.HouseholdDevice
 import com.example.data.model.HouseholdMember
 import com.example.data.model.InviteCodeInfo
 import com.example.data.model.OperationType
+import com.example.data.model.PhotoRelayDoc
+import com.example.data.model.PhotoRequestDoc
+import com.example.data.model.PhotoRequestStatus
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -449,19 +453,22 @@ class DialInRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             require(household.ownerId == uid && targetUid != uid)
+            val houseRef = db.collection("households").document(household.id)
+            val targetDevicesSnap = houseRef.collection("devices")
+                .whereEqualTo("uid", targetUid)
+                .get()
+                .await()
             val batch = db.batch()
             batch.update(
-                db.collection("households").document(household.id),
+                houseRef,
                 mapOf(
                     "memberIds" to FieldValue.arrayRemove(targetUid),
                     "blockedIds" to FieldValue.arrayUnion(targetUid),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.delete(
-                db.collection("households").document(household.id)
-                    .collection("members").document(targetUid)
-            )
+            batch.delete(houseRef.collection("members").document(targetUid))
+            targetDevicesSnap.documents.forEach { batch.delete(it.reference) }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -493,24 +500,33 @@ class DialInRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun leaveHousehold(household: Household): Result<Unit> {
+    suspend fun leaveHousehold(household: Household, deviceId: String? = null): Result<Unit> {
         val path = "households/${household.id}"
         return try {
             val uid = requireUserId()
+            val houseRef = db.collection("households").document(household.id)
             val userRef = db.collection("users").document(uid)
+            val myDevicesSnap = if (household.ownerId != uid) {
+                houseRef.collection("devices").whereEqualTo("uid", uid).get().await()
+            } else null
+
             val batch = db.batch()
             if (household.ownerId != uid) {
                 batch.update(
-                    db.collection("households").document(household.id),
+                    houseRef,
                     mapOf(
                         "memberIds" to FieldValue.arrayRemove(uid),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                batch.delete(
-                    db.collection("households").document(household.id)
-                        .collection("members").document(uid)
-                )
+                batch.delete(houseRef.collection("members").document(uid))
+                myDevicesSnap?.documents?.forEach { batch.delete(it.reference) }
+                if (!deviceId.isNullOrBlank() && myDevicesSnap?.documents?.none { it.id == deviceId } == true) {
+                    val devRef = houseRef.collection("devices").document(deviceId)
+                    if (devRef.get().await().exists()) {
+                        batch.delete(devRef)
+                    }
+                }
             }
             batch.update(
                 userRef,
@@ -540,6 +556,20 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val stationsSnap = houseRef.collection("stations").get().await()
             val beansSnap = houseRef.collection("beans").get().await()
             val logsSnap = houseRef.collection("brewLogs").get().await()
+            val devicesSnap = houseRef.collection("devices").get().await()
+            val relaySnap = houseRef.collection("photoRelay").get().await()
+            val requestsSnap = houseRef.collection("photoRequests").get().await()
+
+            // Delete auxiliary device/relay/request subcollections in chunked batches first
+            // so total writes always stay safely under Firestore's 500-op batch ceiling.
+            val auxRefs = devicesSnap.documents.map { it.reference } +
+                relaySnap.documents.map { it.reference } +
+                requestsSnap.documents.map { it.reference }
+            auxRefs.chunked(400).forEach { chunk ->
+                val chunkBatch = db.batch()
+                chunk.forEach { chunkBatch.delete(it) }
+                chunkBatch.commit().await()
+            }
 
             val totalDocs = membersSnap.size() + stationsSnap.size() + beansSnap.size() + logsSnap.size()
             require(totalDocs + 3 <= 500) { "Too many documents for single atomic household delete" }
@@ -603,6 +633,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         maintenanceThreshold: Int,
         descalingThreshold: Int = 200,
         grinderCleanThreshold: Int = 100,
+        photoId: String = "",
         photoData: String = ""
     ): Result<String> {
         var path = "households/$householdId/stations"
@@ -612,6 +643,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val threshold = maintenanceThreshold.coerceIn(0, 1000)
             val safeDescale = descalingThreshold.coerceIn(0, 2000)
             val safeGrinder = grinderCleanThreshold.coerceIn(0, 2000)
+            val cleanPhotoId = photoId.trim().take(128)
             val safePhoto = photoData.take(200_000)
             if (existingId.isNullOrBlank()) {
                 val ref = col.document()
@@ -629,6 +661,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                         "descalingThreshold" to safeDescale,
                         "grinderCleanCount" to 0,
                         "grinderCleanThreshold" to safeGrinder,
+                        "photoId" to cleanPhotoId,
                         "photoData" to safePhoto,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -648,6 +681,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                         "maintenanceThreshold" to threshold,
                         "descalingThreshold" to safeDescale,
                         "grinderCleanThreshold" to safeGrinder,
+                        "photoId" to cleanPhotoId,
                         "photoData" to safePhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -750,6 +784,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         variety: String = "",
         process: String = "",
         altitude: String = "",
+        photoId: String = "",
         photoData: String = "",
         remainingWeightG: Double? = null
     ): Result<String> {
@@ -763,6 +798,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val cleanVariety = variety.trim().take(80)
             val cleanProcess = process.trim().take(80)
             val cleanAltitude = altitude.trim().take(40)
+            val cleanPhotoId = photoId.trim().take(128)
             val safePhoto = photoData.take(200_000)
             if (existingId.isNullOrBlank()) {
                 val weight = DialInEngine.roundTo2(initialWeightG.coerceIn(1.0, 50000.0))
@@ -782,6 +818,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "variety" to cleanVariety,
                     "process" to cleanProcess,
                     "altitude" to cleanAltitude,
+                    "photoId" to cleanPhotoId,
                     "photoData" to safePhoto,
                     "restockCount" to 0,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -804,6 +841,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "variety" to cleanVariety,
                     "process" to cleanProcess,
                     "altitude" to cleanAltitude,
+                    "photoId" to cleanPhotoId,
                     "photoData" to safePhoto,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -882,6 +920,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoId: String = "",
         grindPhotoData: String = "",
         tastingNotes: List<String>,
         rating: Int,
@@ -902,6 +941,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val safeGrind = DialInEngine.roundTo2(grindSetting.coerceIn(0.0, 5000.0))
             val safeTemp = waterTempC?.let { DialInEngine.roundTo2(it.coerceIn(60.0, 100.0)) }
             val safeRating = rating.coerceIn(1, 5)
+            val cleanGrindPhotoId = grindPhotoId.trim().take(128)
             val safeGrindPhoto = grindPhotoData.take(200_000)
 
             db.runTransaction { tx ->
@@ -924,6 +964,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "timeSeconds" to safeTime,
                     "grindSetting" to safeGrind,
                     "waterTempC" to safeTemp,
+                    "grindPhotoId" to cleanGrindPhotoId,
                     "grindPhotoData" to safeGrindPhoto,
                     "tastingNotes" to tastingNotes.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12),
                     "rating" to safeRating,
@@ -970,6 +1011,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         grindSetting: Double,
         waterTempC: Double?,
         clearWaterTemp: Boolean = false,
+        grindPhotoId: String? = null,
         grindPhotoData: String? = null,
         tastingNotes: List<String>,
         rating: Int,
@@ -996,6 +1038,9 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 updates["waterTempC"] = FieldValue.delete()
             } else if (waterTempC != null) {
                 updates["waterTempC"] = DialInEngine.roundTo2(waterTempC.coerceIn(60.0, 100.0))
+            }
+            if (grindPhotoId != null) {
+                updates["grindPhotoId"] = grindPhotoId.trim().take(128)
             }
             if (grindPhotoData != null) {
                 updates["grindPhotoData"] = grindPhotoData.take(200_000)
@@ -1103,6 +1148,427 @@ class DialInRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, logRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Transient Device Relay & Photo Requests ---
+
+    fun observeHouseholdDevices(householdId: String): Flow<List<HouseholdDevice>> = flow {
+        val uid = requireUserId()
+        val path = "households/$householdId/devices"
+        emitAll(
+            db.collection("households").document(householdId).collection("devices")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(HouseholdDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observePhotoRelays(householdId: String): Flow<List<PhotoRelayDoc>> = flow {
+        val uid = requireUserId()
+        val path = "households/$householdId/photoRelay"
+        emitAll(
+            db.collection("households").document(householdId).collection("photoRelay")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PhotoRelayDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observePhotoRequests(householdId: String): Flow<List<PhotoRequestDoc>> = flow {
+        val uid = requireUserId()
+        val path = "households/$householdId/photoRequests"
+        emitAll(
+            db.collection("households").document(householdId).collection("photoRequests")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PhotoRequestDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun registerActiveDevice(householdId: String, deviceId: String): Result<Unit> {
+        val ref = db.collection("households").document(householdId)
+            .collection("devices").document(deviceId)
+        return try {
+            val uid = requireUserId()
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "deviceId" to deviceId,
+                        "uid" to uid,
+                        "platform" to "android",
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else if (snap.getString("uid") == uid) {
+                ref.update(
+                    mapOf(
+                        "platform" to "android",
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishPhotoToRelay(
+        householdId: String,
+        photoId: String,
+        uploaderDeviceId: String,
+        dataUri: String,
+        targetDeviceIds: List<String>,
+        expiresAtMs: Long = System.currentTimeMillis() + PhotoRelayPolicy.RELAY_TTL_MS
+    ): Result<Unit> {
+        val houseRef = db.collection("households").document(householdId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        return try {
+            val uid = requireUserId()
+            val targets = (targetDeviceIds + uploaderDeviceId)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(PhotoRelayPolicy.MAX_DEVICE_LIST_SIZE)
+            val safeData = dataUri.take(200_000)
+            require(safeData.isNotEmpty()) { "Relay payload cannot be empty" }
+
+            db.runTransaction { tx ->
+                val relaySnap = tx.get(relayRef)
+                val reqSnap = tx.get(reqRef)
+                if (!relaySnap.exists()) {
+                    tx.set(
+                        relayRef,
+                        mapOf(
+                            "photoId" to photoId,
+                            "uploaderUid" to uid,
+                            "uploaderDeviceId" to uploaderDeviceId,
+                            "dataUri" to safeData,
+                            "targetDeviceIds" to targets,
+                            "ackedDeviceIds" to listOf(uploaderDeviceId),
+                            "expiresAtMs" to expiresAtMs,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.update(
+                        relayRef,
+                        mapOf(
+                            "uploaderUid" to uid,
+                            "uploaderDeviceId" to uploaderDeviceId,
+                            "dataUri" to safeData,
+                            "targetDeviceIds" to targets,
+                            "ackedDeviceIds" to listOf(uploaderDeviceId),
+                            "expiresAtMs" to expiresAtMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (reqSnap.exists()) {
+                    tx.delete(reqRef)
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, relayRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ackPhotoRelayAndDeleteIfDone(
+        householdId: String,
+        photoId: String,
+        deviceId: String,
+        activeDevices: List<HouseholdDevice>
+    ): Result<Boolean> {
+        val houseRef = db.collection("households").document(householdId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        return try {
+            requireUserId()
+            val deleted = db.runTransaction { tx ->
+                val relaySnap = tx.get(relayRef)
+                if (!relaySnap.exists()) return@runTransaction true
+                val reqSnap = tx.get(reqRef)
+                val relay = relaySnap.toObject(
+                    PhotoRelayDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: return@runTransaction false
+
+                val updatedAcked = (relay.ackedDeviceIds + deviceId)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(PhotoRelayPolicy.MAX_DEVICE_LIST_SIZE)
+
+                val done = PhotoRelayPolicy.isRelayFullyDelivered(
+                    relay = relay,
+                    activeDevices = activeDevices,
+                    extraAckedDeviceIds = setOf(deviceId)
+                )
+
+                if (done) {
+                    tx.delete(relayRef)
+                    if (reqSnap.exists()) {
+                        tx.delete(reqRef)
+                    }
+                    true
+                } else {
+                    tx.update(
+                        relayRef,
+                        mapOf(
+                            "ackedDeviceIds" to updatedAcked,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    false
+                }
+            }.await()
+            Result.success(deleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, relayRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePhotoRelay(householdId: String, photoId: String): Result<Unit> {
+        val ref = db.collection("households").document(householdId)
+            .collection("photoRelay").document(photoId)
+        return try {
+            requireUserId()
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cleanupPhotoArtifacts(householdId: String, photoId: String): Result<Unit> {
+        val houseRef = db.collection("households").document(householdId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        return try {
+            requireUserId()
+            if (photoId.isBlank()) return Result.success(Unit)
+            val batch = db.batch()
+            batch.delete(relayRef)
+            batch.delete(reqRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, relayRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensurePhotoRequest(
+        householdId: String,
+        photoId: String,
+        deviceId: String,
+        forceReset: Boolean = false
+    ): Result<Unit> {
+        val houseRef = db.collection("households").document(householdId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        return try {
+            requireUserId()
+            db.runTransaction { tx ->
+                val relaySnap = tx.get(relayRef)
+                if (relaySnap.exists()) return@runTransaction
+                val reqSnap = tx.get(reqRef)
+                if (!reqSnap.exists()) {
+                    tx.set(
+                        reqRef,
+                        mapOf(
+                            "photoId" to photoId,
+                            "requesterDeviceIds" to listOf(deviceId),
+                            "status" to PhotoRequestStatus.PENDING,
+                            "claimDeviceId" to "",
+                            "claimExpiresAtMs" to 0L,
+                            "missingConfirmDeviceIds" to emptyList<String>(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val req = reqSnap.toObject(
+                        PhotoRequestDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@runTransaction
+                    val nextRequesters = (req.requesterDeviceIds + deviceId)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(PhotoRelayPolicy.MAX_DEVICE_LIST_SIZE)
+                    val shouldResetUnavailable = forceReset && req.status == PhotoRequestStatus.UNAVAILABLE
+                    val nextMissing = if (shouldResetUnavailable) emptyList() else req.missingConfirmDeviceIds.filter { it != deviceId }
+                    if (nextRequesters != req.requesterDeviceIds ||
+                        nextMissing != req.missingConfirmDeviceIds ||
+                        shouldResetUnavailable
+                    ) {
+                        tx.update(
+                            reqRef,
+                            mapOf(
+                                "requesterDeviceIds" to nextRequesters,
+                                "status" to if (shouldResetUnavailable) PhotoRequestStatus.PENDING else req.status,
+                                "claimDeviceId" to if (shouldResetUnavailable) "" else req.claimDeviceId,
+                                "claimExpiresAtMs" to if (shouldResetUnavailable) 0L else req.claimExpiresAtMs,
+                                "missingConfirmDeviceIds" to nextMissing,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun tryClaimPhotoRequest(
+        householdId: String,
+        photoId: String,
+        deviceId: String,
+        ownerDeviceIds: Set<String>
+    ): Result<Boolean> {
+        val houseRef = db.collection("households").document(householdId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        return try {
+            requireUserId()
+            val claimed = db.runTransaction { tx ->
+                val relaySnap = tx.get(relayRef)
+                if (relaySnap.exists()) return@runTransaction false
+                val reqSnap = tx.get(reqRef)
+                if (!reqSnap.exists()) return@runTransaction false
+                val req = reqSnap.toObject(
+                    PhotoRequestDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: return@runTransaction false
+
+                if (!PhotoRelayPolicy.shouldClaimRequest(req, deviceId, ownerDeviceIds)) {
+                    return@runTransaction false
+                }
+                val nextMissing = req.missingConfirmDeviceIds.filter { it != deviceId }
+                val leaseUntil = System.currentTimeMillis() + PhotoRelayPolicy.REQUEST_CLAIM_LEASE_MS
+                tx.update(
+                    reqRef,
+                    mapOf(
+                        "status" to PhotoRequestStatus.CLAIMED,
+                        "claimDeviceId" to deviceId,
+                        "claimExpiresAtMs" to leaseUntil,
+                        "missingConfirmDeviceIds" to nextMissing,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                true
+            }.await()
+            Result.success(claimed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markPhotoMissingOnDevice(
+        householdId: String,
+        photoId: String,
+        deviceId: String,
+        activeDevices: List<HouseholdDevice>
+    ): Result<Unit> {
+        val houseRef = db.collection("households").document(householdId)
+        val reqRef = houseRef.collection("photoRequests").document(photoId)
+        val relayRef = houseRef.collection("photoRelay").document(photoId)
+        return try {
+            requireUserId()
+            db.runTransaction { tx ->
+                val relaySnap = tx.get(relayRef)
+                if (relaySnap.exists()) return@runTransaction
+                val reqSnap = tx.get(reqRef)
+                if (!reqSnap.exists()) return@runTransaction
+                val req = reqSnap.toObject(
+                    PhotoRequestDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: return@runTransaction
+
+                if (req.status == PhotoRequestStatus.UNAVAILABLE) return@runTransaction
+
+                val isRequester = deviceId in req.requesterDeviceIds
+                val updatedMissing = if (isRequester) {
+                    req.missingConfirmDeviceIds
+                } else {
+                    (req.missingConfirmDeviceIds + deviceId)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(PhotoRelayPolicy.MAX_DEVICE_LIST_SIZE)
+                }
+
+                val allMissing = PhotoRelayPolicy.isRequestUnavailableAcrossHousehold(
+                    request = req,
+                    activeDevices = activeDevices,
+                    extraMissingDeviceIds = if (isRequester) emptySet() else setOf(deviceId)
+                )
+
+                val releaseClaim = req.claimDeviceId == deviceId
+                if (isRequester && !allMissing && !releaseClaim) return@runTransaction
+
+                val nextStatus = when {
+                    allMissing -> PhotoRequestStatus.UNAVAILABLE
+                    releaseClaim -> PhotoRequestStatus.PENDING
+                    else -> req.status
+                }
+                val nextClaimId = if (allMissing || releaseClaim) "" else req.claimDeviceId
+                val nextClaimExp = if (allMissing || releaseClaim) 0L else req.claimExpiresAtMs
+
+                if (updatedMissing != req.missingConfirmDeviceIds ||
+                    nextStatus != req.status ||
+                    nextClaimId != req.claimDeviceId
+                ) {
+                    tx.update(
+                        reqRef,
+                        mapOf(
+                            "status" to nextStatus,
+                            "claimDeviceId" to nextClaimId,
+                            "claimExpiresAtMs" to nextClaimExp,
+                            "missingConfirmDeviceIds" to updatedMissing,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
             Result.failure(e)
         }
     }

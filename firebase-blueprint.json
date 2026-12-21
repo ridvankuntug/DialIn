@@ -66,6 +66,8 @@
         "grindUnit": { "type": "string", "enum": ["click", "step", "number", "micron"], "description": "Grind unit" },
         "shotCount": { "type": "integer", "description": "Shots/brews since last cleaning" },
         "maintenanceThreshold": { "type": "integer", "description": "Threshold before warning" },
+        "photoId": { "type": "string", "description": "Optional local/transient-relay photo ID" },
+        "photoData": { "type": "string", "description": "Legacy inline JPEG data URI" },
         "lastCleanedAt": { "type": "string", "format": "date-time", "description": "Optional last cleaning server timestamp" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
@@ -86,6 +88,8 @@
         "remainingWeightG": { "type": "number", "description": "Current remaining grams" },
         "degassingDays": { "type": "integer", "description": "Resting days before ready" },
         "expectedTastingNotes": { "type": "array", "description": "Expected tasting note keys" },
+        "photoId": { "type": "string", "description": "Optional local/transient-relay photo ID" },
+        "photoData": { "type": "string", "description": "Legacy inline JPEG data URI" },
         "restockCount": { "type": "integer", "description": "Number of times restocked" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
@@ -107,6 +111,8 @@
         "timeSeconds": { "type": "integer", "description": "Brew duration in seconds" },
         "grindSetting": { "type": "number", "description": "Grind setting in station unit" },
         "waterTempC": { "type": "number", "description": "Optional water temperature in Celsius" },
+        "grindPhotoId": { "type": "string", "description": "Optional local/transient-relay grind photo ID" },
+        "grindPhotoData": { "type": "string", "description": "Legacy inline JPEG data URI" },
         "tastingNotes": { "type": "array", "description": "Actual tasting note keys" },
         "rating": { "type": "integer", "description": "1 to 5 score" },
         "notes": { "type": "string", "description": "Short personal brew notes" },
@@ -116,6 +122,52 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "brewerName", "beanId", "stationId", "isPinnedSweetSpot", "doseG", "yieldG", "timeSeconds", "grindSetting", "tastingNotes", "rating", "notes", "recommendationKey", "recommendation", "createdAt", "updatedAt"]
+    },
+    "HouseholdDevice": {
+      "title": "HouseholdDevice",
+      "description": "Active app installation registered in a household for photo delivery ACKs.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "description": "Unique installation ID" },
+        "uid": { "type": "string", "description": "Member Firebase Auth UID" },
+        "platform": { "type": "string", "description": "Device platform identifier" },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["deviceId", "uid", "platform", "lastSeenAt", "updatedAt"]
+    },
+    "PhotoRelay": {
+      "title": "PhotoRelay",
+      "description": "Short-lived JPEG carrier deleted after all active household devices ACK or 14-day TTL expires.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "description": "Unique photo identifier" },
+        "uploaderUid": { "type": "string", "description": "Uploader UID" },
+        "uploaderDeviceId": { "type": "string", "description": "Uploader device ID" },
+        "dataUri": { "type": "string", "description": "Compressed JPEG data URI" },
+        "targetDeviceIds": { "type": "array", "description": "Active device IDs expected to download" },
+        "ackedDeviceIds": { "type": "array", "description": "Device IDs that already cached locally" },
+        "expiresAtMs": { "type": "integer", "description": "Epoch millis for 14-day TTL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["photoId", "uploaderUid", "uploaderDeviceId", "dataUri", "targetDeviceIds", "ackedDeviceIds", "expiresAtMs", "createdAt", "updatedAt"]
+    },
+    "PhotoRequest": {
+      "title": "PhotoRequest",
+      "description": "Request for missing local photo re-upload with peer claim lock.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "description": "Requested photo ID" },
+        "requesterDeviceIds": { "type": "array", "description": "Devices requesting this photo" },
+        "status": { "type": "string", "enum": ["PENDING", "CLAIMED", "UNAVAILABLE"], "description": "Request state" },
+        "claimDeviceId": { "type": "string", "description": "Device ID currently uploading" },
+        "claimExpiresAtMs": { "type": "integer", "description": "Claim lease expiration millis" },
+        "missingConfirmDeviceIds": { "type": "array", "description": "Active devices confirming photo is absent locally" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["photoId", "requesterDeviceIds", "status", "claimDeviceId", "claimExpiresAtMs", "missingConfirmDeviceIds", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -125,6 +177,9 @@
     "/households/{householdId}/members/{uid}": { "schema": { "$ref": "#/entities/HouseholdMember" }, "description": "Household public members" },
     "/households/{householdId}/stations/{stationId}": { "schema": { "$ref": "#/entities/BrewStation" }, "description": "Dynamic brew stations" },
     "/households/{householdId}/beans/{beanId}": { "schema": { "$ref": "#/entities/Bean" }, "description": "Shared coffee beans" },
-    "/households/{householdId}/brewLogs/{logId}": { "schema": { "$ref": "#/entities/BrewLog" }, "description": "Brew logs" }
+    "/households/{householdId}/brewLogs/{logId}": { "schema": { "$ref": "#/entities/BrewLog" }, "description": "Brew logs" },
+    "/households/{householdId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/HouseholdDevice" }, "description": "Active household device registrations" },
+    "/households/{householdId}/photoRelay/{photoId}": { "schema": { "$ref": "#/entities/PhotoRelay" }, "description": "Transient photo relay queue" },
+    "/households/{householdId}/photoRequests/{photoId}": { "schema": { "$ref": "#/entities/PhotoRequest" }, "description": "Missing photo re-seed requests" }
   }
 }

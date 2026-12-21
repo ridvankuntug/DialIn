@@ -60,8 +60,8 @@ import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
-import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.RecipeShareHelper
+import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
 import com.example.ui.theme.AmberContainer
@@ -130,9 +130,10 @@ fun BeanDetailSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    if (bean.photoData.isNotBlank()) {
-                        Base64PhotoThumbnail(
-                            photoData = bean.photoData,
+                    if (bean.hasAnyPhoto()) {
+                        SmartPhotoThumbnail(
+                            photoId = bean.photoId,
+                            legacyPhotoData = bean.photoData,
                             contentDescription = bean.name,
                             size = 64.dp,
                             cornerRadius = 14.dp
@@ -330,9 +331,10 @@ fun BeanDetailSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (sweetSpot.grindPhotoData.isNotBlank()) {
-                                Base64PhotoThumbnail(
-                                    photoData = sweetSpot.grindPhotoData,
+                            if (sweetSpot.hasAnyGrindPhoto()) {
+                                SmartPhotoThumbnail(
+                                    photoId = sweetSpot.grindPhotoId,
+                                    legacyPhotoData = sweetSpot.grindPhotoData,
                                     contentDescription = stringResource(R.string.photo_grind_label),
                                     size = 56.dp,
                                     cornerRadius = 10.dp

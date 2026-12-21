@@ -13,21 +13,19 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
 /**
- * Compresses Photo Picker images into compact JPEG data URIs (< 180 KB base64)
- * so household members see bean labels, stations, and grind dial photos across
- * devices directly via Firestore without requiring broad storage permissions or
- * a separate Cloud Storage bucket.
+ * Compresses Photo Picker & Camera images into compact JPEG payloads (< 185 KB base64)
+ * for local device storage and short-lived Firestore relay synchronization.
  */
 object PhotoHelper {
 
     private const val DATA_URI_PREFIX = "data:image/jpeg;base64,"
     private const val MAX_BASE64_LENGTH = 185_000
 
-    suspend fun encodeUriToDataUrl(
+    suspend fun encodeUriToJpegBytes(
         context: Context,
         uri: Uri,
         maxDimensionPx: Int = 720
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.applicationContext.contentResolver
 
@@ -65,25 +63,38 @@ object PhotoHelper {
                 rotated.recycle()
             }
 
-            var encoded = compressToBudget(working)
+            var jpegBytes = compressToJpegBudget(working)
             var attempt = 0
-            while (encoded.length > MAX_BASE64_LENGTH && attempt < 3) {
+            while (base64LengthForBytes(jpegBytes.size) > MAX_BASE64_LENGTH && attempt < 3) {
                 val nextDim = (max(working.width, working.height) * 0.72f).toInt().coerceAtLeast(320)
                 val smaller = scaleDownIfNeeded(working, nextDim)
                 if (smaller === working) break
                 working.recycle()
                 working = smaller
-                encoded = compressToBudget(working)
+                jpegBytes = compressToJpegBudget(working)
                 attempt++
             }
             working.recycle()
 
-            check(encoded.length <= MAX_BASE64_LENGTH) { "Image exceeds Firestore size limit" }
-            DATA_URI_PREFIX + encoded
+            check(base64LengthForBytes(jpegBytes.size) <= MAX_BASE64_LENGTH) {
+                "Image exceeds relay size limit"
+            }
+            jpegBytes
         }
     }
 
-    fun decodeDataUrlToBitmap(dataUrl: String?): Bitmap? {
+    suspend fun encodeUriToDataUrl(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int = 720
+    ): Result<String> = encodeUriToJpegBytes(context, uri, maxDimensionPx).map { bytes ->
+        encodeBytesToDataUrl(bytes)
+    }
+
+    fun encodeBytesToDataUrl(bytes: ByteArray): String =
+        DATA_URI_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    fun decodeDataUrlToBytes(dataUrl: String?): ByteArray? {
         if (dataUrl.isNullOrBlank()) return null
         return runCatching {
             val rawBase64 = if (dataUrl.startsWith(DATA_URI_PREFIX)) {
@@ -92,22 +103,34 @@ object PhotoHelper {
                 dataUrl.substringAfter("base64,", "")
             }
             if (rawBase64.isBlank()) return null
-            val bytes = Base64.decode(rawBase64, Base64.DEFAULT)
+            Base64.decode(rawBase64, Base64.DEFAULT)
+        }.getOrNull()
+    }
+
+    fun decodeDataUrlToBitmap(dataUrl: String?): Bitmap? {
+        val bytes = decodeDataUrlToBytes(dataUrl) ?: return null
+        return decodeBytesToBitmap(bytes)
+    }
+
+    fun decodeBytesToBitmap(bytes: ByteArray?): Bitmap? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return runCatching {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
 
-    private fun compressToBudget(bitmap: Bitmap): String {
+    private fun base64LengthForBytes(byteCount: Int): Int = ((byteCount + 2) / 3) * 4
+
+    private fun compressToJpegBudget(bitmap: Bitmap): ByteArray {
         val qualities = listOf(72, 60, 48, 36)
-        var best = ""
+        var best = ByteArray(0)
         val baos = ByteArrayOutputStream()
         for (q in qualities) {
             baos.reset()
             bitmap.compress(Bitmap.CompressFormat.JPEG, q, baos)
-            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            best = b64
-            if (b64.length <= MAX_BASE64_LENGTH) {
-                return b64
+            best = baos.toByteArray()
+            if (base64LengthForBytes(best.size) <= MAX_BASE64_LENGTH) {
+                return best
             }
         }
         return best

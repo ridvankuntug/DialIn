@@ -87,10 +87,32 @@ import com.example.ui.theme.TerracottaWarn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.material.icons.rounded.HideImage
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Photo
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.core.content.FileProvider
+import com.example.data.LocalPhotoStore
+import com.example.data.PhotoRelayPolicy
+import com.example.data.model.PhotoRelayDoc
+import com.example.data.model.PhotoRequestDoc
+import com.example.data.model.PhotoVisualState
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -186,6 +208,151 @@ private fun formatUtcMillisToIso(millis: Long): String {
     return sdf.format(Date(millis))
 }
 
+
+data class DialInPhotoEnv(
+    val householdId: String = "",
+    val localPhotoStore: LocalPhotoStore? = null,
+    val relaysById: Map<String, PhotoRelayDoc> = emptyMap(),
+    val requestsById: Map<String, PhotoRequestDoc> = emptyMap(),
+    val localVersion: Int = 0,
+    val onRetryPhotoRequest: (String) -> Unit = {}
+) {
+    fun resolveState(photoId: String, legacyPhotoData: String): PhotoVisualState =
+        PhotoRelayPolicy.resolveVisualState(
+            photoId = photoId,
+            legacyPhotoData = legacyPhotoData,
+            hasLocalFile = photoId.isNotBlank() && localPhotoStore?.hasPhoto(photoId) == true,
+            relay = relaysById[photoId],
+            request = requestsById[photoId]
+        )
+}
+
+val LocalDialInPhotoEnv = compositionLocalOf { DialInPhotoEnv() }
+
+@Composable
+fun SmartPhotoThumbnail(
+    photoId: String,
+    legacyPhotoData: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    cornerRadius: Dp = 12.dp,
+    enableZoom: Boolean = true,
+    onRetryRequest: ((String) -> Unit)? = null
+) {
+    val env = LocalDialInPhotoEnv.current
+    val visualState = remember(photoId, legacyPhotoData, env.localVersion, env.relaysById, env.requestsById, env.localPhotoStore) {
+        env.resolveState(photoId, legacyPhotoData)
+    }
+    if (visualState == PhotoVisualState.NONE) return
+
+    var showZoom by remember { mutableStateOf(false) }
+    val hasLocal = remember(photoId, env.localVersion, env.localPhotoStore) {
+        photoId.isNotBlank() && env.localPhotoStore?.hasPhoto(photoId) == true
+    }
+
+    val bitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = photoId,
+        key2 = legacyPhotoData,
+        key3 = hasLocal
+    ) {
+        value = when {
+            hasLocal -> env.localPhotoStore?.loadBitmap(photoId)
+            legacyPhotoData.isNotBlank() -> {
+                withContext(Dispatchers.Default) {
+                    PhotoHelper.decodeDataUrlToBitmap(legacyPhotoData)
+                }
+            }
+            else -> null
+        }
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    val syncingCd = stringResource(R.string.photo_syncing_cd)
+    val unavailableCd = stringResource(R.string.photo_unavailable_cd)
+    val ready = bitmap
+
+    val clickMod = when {
+        ready != null && enableZoom -> Modifier.clickable { showZoom = true }
+        visualState == PhotoVisualState.UNAVAILABLE && photoId.isNotBlank() -> Modifier.clickable {
+            (onRetryRequest ?: env.onRetryPhotoRequest).invoke(photoId)
+        }
+        else -> Modifier
+    }
+
+    val baseModifier = if (ready != null && enableZoom || (visualState == PhotoVisualState.UNAVAILABLE && photoId.isNotBlank())) {
+        modifier
+            .minimumInteractiveComponentSize()
+            .size(size)
+    } else {
+        modifier.size(size)
+    }
+
+    Box(
+        modifier = baseModifier
+            .clip(shape)
+            .background(EspressoElevated)
+            .then(clickMod)
+            .semantics {
+                if (ready == null) {
+                    this.contentDescription = when (visualState) {
+                        PhotoVisualState.SYNCING -> syncingCd
+                        PhotoVisualState.UNAVAILABLE -> unavailableCd
+                        else -> contentDescription
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (ready != null) {
+            Image(
+                bitmap = ready.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (visualState == PhotoVisualState.UNAVAILABLE) {
+            Icon(
+                imageVector = Icons.Rounded.HideImage,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size((size * 0.42f).coerceIn(18.dp, 28.dp))
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Photo,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size((size * 0.44f).coerceIn(18.dp, 30.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(EspressoObsidian.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.8.dp,
+                    color = CopperLight
+                )
+            }
+        }
+    }
+
+    if (showZoom && ready != null) {
+        FullScreenPhotoDialog(
+            bitmap = ready,
+            contentDescription = contentDescription,
+            onDismiss = { showZoom = false }
+        )
+    }
+}
+
 @Composable
 fun Base64PhotoThumbnail(
     photoData: String,
@@ -195,56 +362,20 @@ fun Base64PhotoThumbnail(
     cornerRadius: Dp = 12.dp,
     enableZoom: Boolean = true
 ) {
-    if (photoData.isBlank()) return
-    var showZoom by remember { mutableStateOf(false) }
-
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = photoData) {
-        value = withContext(Dispatchers.Default) {
-            PhotoHelper.decodeDataUrlToBitmap(photoData)
-        }
-    }
-
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(EspressoElevated)
-            .then(
-                if (enableZoom && bitmap != null) Modifier.clickable { showZoom = true }
-                else Modifier
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        val ready = bitmap
-        if (ready != null) {
-            Image(
-                bitmap = ready.asImageBitmap(),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = CopperLight
-            )
-        }
-    }
-
-    if (showZoom && bitmap != null) {
-        FullScreenPhotoDialog(
-            bitmap = bitmap!!,
-            contentDescription = contentDescription,
-            onDismiss = { showZoom = false }
-        )
-    }
+    SmartPhotoThumbnail(
+        photoId = "",
+        legacyPhotoData = photoData,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        size = size,
+        cornerRadius = cornerRadius,
+        enableZoom = enableZoom
+    )
 }
 
 @Composable
 fun FullScreenPhotoDialog(
-    bitmap: android.graphics.Bitmap,
+    bitmap: Bitmap,
     contentDescription: String,
     onDismiss: () -> Unit
 ) {
@@ -286,11 +417,13 @@ fun FullScreenPhotoDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoAttachmentRow(
     label: String,
-    photoData: String,
-    onPhotoChanged: (String) -> Unit,
+    photoId: String,
+    legacyPhotoData: String,
+    onPhotoChanged: (newPhotoId: String, newLegacyPhotoData: String) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
     maxDimensionPx: Int = 720,
@@ -298,125 +431,339 @@ fun PhotoAttachmentRow(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val env = LocalDialInPhotoEnv.current
     var isEncoding by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val visualState = remember(photoId, legacyPhotoData, env.localVersion, env.relaysById, env.requestsById, env.localPhotoStore) {
+        env.resolveState(photoId, legacyPhotoData)
+    }
+    val hasPhoto = photoId.isNotBlank() || legacyPhotoData.isNotBlank()
+
+    fun processSelectedUri(uri: Uri, tempCameraFile: File? = null) {
+        isEncoding = true
+        scope.launch {
+            try {
+                val res = PhotoHelper.encodeUriToJpegBytes(context, uri, maxDimensionPx)
+                res.onSuccess { bytes ->
+                    val store = env.localPhotoStore
+                    if (store != null) {
+                        val newId = store.generatePhotoId()
+                        val saved = withContext(Dispatchers.IO) {
+                            store.savePhotoBytes(
+                                photoId = newId,
+                                bytes = bytes,
+                                householdId = env.householdId.takeIf { it.isNotBlank() }
+                            )
+                        }
+                        if (saved) {
+                            onPhotoChanged(newId, "")
+                        } else {
+                            onError(context.getString(R.string.photo_encode_error))
+                        }
+                    } else {
+                        val encoded = PhotoHelper.encodeBytesToDataUrl(bytes)
+                        onPhotoChanged("", encoded)
+                    }
+                }.onFailure {
+                    onError(context.getString(R.string.photo_encode_error))
+                }
+            } finally {
+                tempCameraFile?.let { file ->
+                    withContext(Dispatchers.IO) { runCatching { file.delete() } }
+                }
+                isEncoding = false
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            isEncoding = true
-            scope.launch {
-                val res = PhotoHelper.encodeUriToDataUrl(context, uri, maxDimensionPx)
-                isEncoding = false
-                res.onSuccess { encoded ->
-                    onPhotoChanged(encoded)
-                }.onFailure {
-                    onError(context.getString(R.string.photo_encode_error))
-                }
-            }
+            processSelectedUri(uri)
         }
     }
 
-    Surface(
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraPath
+        pendingCameraPath = null
+        val file = path?.let(::File)
+        if (success && file != null && file.exists() && file.length() > 0L) {
+            processSelectedUri(Uri.fromFile(file), tempCameraFile = file)
+        } else if (file != null) {
+            runCatching { file.delete() }
+        }
+    }
+
+    fun launchCamera() {
+        val camResult = runCatching {
+            val camDir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+            val tempFile = File(camDir, "cap_${UUID.randomUUID()}.jpg")
+            val authority = "${context.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(context, authority, tempFile)
+            pendingCameraPath = tempFile.absolutePath
+            cameraLauncher.launch(contentUri)
+        }
+        camResult.onFailure {
+            pendingCameraPath = null
+            onError(context.getString(R.string.photo_camera_launch_error))
+        }
+    }
+
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = EspressoElevated,
-        border = BorderStroke(1.dp, if (photoData.isNotBlank()) CopperLight.copy(alpha = 0.45f) else EspressoBorder)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = EspressoElevated,
+            border = BorderStroke(1.dp, if (hasPhoto) CopperLight.copy(alpha = 0.45f) else EspressoBorder)
         ) {
-            if (photoData.isNotBlank()) {
-                Base64PhotoThumbnail(
-                    photoData = photoData,
-                    contentDescription = label,
-                    size = 48.dp,
-                    cornerRadius = 10.dp
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CopperContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isEncoding) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = CopperLight
-                        )
-                    } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (hasPhoto && !isEncoding) {
+                    SmartPhotoThumbnail(
+                        photoId = photoId,
+                        legacyPhotoData = legacyPhotoData,
+                        contentDescription = label,
+                        size = 48.dp,
+                        cornerRadius = 10.dp
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CopperContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isEncoding) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = CopperLight
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                tint = CopperLight,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            isEncoding -> stringResource(R.string.photo_compressing)
+                            visualState == PhotoVisualState.SYNCING -> stringResource(R.string.photo_syncing_cd)
+                            visualState == PhotoVisualState.UNAVAILABLE -> stringResource(R.string.photo_unavailable_cd)
+                            hasPhoto -> stringResource(R.string.photo_tap_to_zoom)
+                            else -> stringResource(R.string.photo_picker_hint)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (hasPhoto) {
+                    IconButton(
+                        onClick = { onPhotoChanged("", "") },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = null,
-                            tint = CopperLight,
-                            modifier = Modifier.size(22.dp)
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = stringResource(R.string.photo_remove),
+                            tint = TerracottaWarn,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-            }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (isEncoding) stringResource(R.string.photo_compressing)
-                    else if (photoData.isNotBlank()) stringResource(R.string.photo_tap_to_zoom)
-                    else stringResource(R.string.photo_picker_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (photoData.isNotBlank()) {
-                IconButton(
-                    onClick = { onPhotoChanged("") },
-                    modifier = Modifier.size(48.dp)
+                OutlinedButton(
+                    onClick = { showSourceSheet = true },
+                    enabled = !isEncoding,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, EspressoBorder),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(testTag)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = stringResource(R.string.photo_remove),
-                        tint = TerracottaWarn,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = stringResource(
+                            if (hasPhoto) R.string.photo_change
+                            else R.string.photo_add
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CopperLight,
+                        maxLines = 1
                     )
                 }
             }
+        }
 
-            OutlinedButton(
-                onClick = {
-                    picker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                enabled = !isEncoding,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, EspressoBorder),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = stringResource(R.string.photo_local_storage_notice),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    if (showSourceSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSourceSheet = false },
+            sheetState = sheetState,
+            containerColor = EspressoSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(testTag)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = stringResource(
-                        if (photoData.isNotBlank()) R.string.photo_change
-                        else R.string.photo_add
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CopperLight,
-                    maxLines = 1
+                    text = stringResource(R.string.photo_source_sheet_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+
+                Surface(
+                    onClick = {
+                        showSourceSheet = false
+                        launchCamera()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = EspressoElevated,
+                    border = BorderStroke(1.dp, EspressoBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .testTag("${testTag}_camera")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(CopperContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                tint = CopperLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.photo_source_camera),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.photo_source_camera_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        showSourceSheet = false
+                        picker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = EspressoElevated,
+                    border = BorderStroke(1.dp, EspressoBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .testTag("${testTag}_gallery")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(CopperContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                tint = CopperLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.photo_source_gallery),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.photo_source_gallery_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
     }
