@@ -9,6 +9,8 @@ import com.example.data.DialInEngine
 import com.example.data.DialInRepository
 import com.example.data.DialInResult
 import com.example.data.InviteCodeNotFoundException
+import com.example.data.MaintenanceNotificationHelper
+import com.example.data.MaintenanceType
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
@@ -51,7 +53,19 @@ data class LastSavedFeedback(
     val doseG: Double,
     val isPinned: Boolean = false,
     val maintenanceDueCount: Int? = null,
-    val maintenanceThreshold: Int? = null
+    val maintenanceThreshold: Int? = null,
+    val maintenanceDueSummary: String? = null
+)
+
+data class PreloadedBrewRecipe(
+    val beanId: String,
+    val stationId: String,
+    val doseG: Double,
+    val yieldG: Double,
+    val timeSeconds: Int,
+    val grindSetting: Double,
+    val waterTempC: Double?,
+    val nonce: Long = System.nanoTime()
 )
 
 data class PendingHouseholdCreation(
@@ -67,6 +81,7 @@ enum class BusyAction {
     DELETING_HOUSEHOLD,
     ROTATING_CODE,
     SAVING_STATION,
+    DELETING_STATION,
     RESETTING_MAINTENANCE,
     SAVING_BEAN,
     RESTOCKING_BEAN,
@@ -116,6 +131,9 @@ class DialInViewModel(
 
     private val _lastSavedFeedback = MutableStateFlow<LastSavedFeedback?>(null)
     val lastSavedFeedback: StateFlow<LastSavedFeedback?> = _lastSavedFeedback.asStateFlow()
+
+    private val _preloadedRecipe = MutableStateFlow<PreloadedBrewRecipe?>(null)
+    val preloadedRecipe: StateFlow<PreloadedBrewRecipe?> = _preloadedRecipe.asStateFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -244,6 +262,25 @@ class DialInViewModel(
 
     fun dismissLastSavedFeedback() {
         _lastSavedFeedback.value = null
+    }
+
+    fun preloadRecipeForLog(log: BrewLog) {
+        _activeStationId.value = log.stationId
+        _selectedBeanId.value = log.beanId
+        _preloadedRecipe.value = PreloadedBrewRecipe(
+            beanId = log.beanId,
+            stationId = log.stationId,
+            doseG = log.doseG,
+            yieldG = log.yieldG,
+            timeSeconds = log.timeSeconds,
+            grindSetting = log.grindSetting,
+            waterTempC = log.waterTempC
+        )
+        _selectedTab.value = MainTab.LOG
+    }
+
+    fun consumePreloadedRecipe() {
+        _preloadedRecipe.value = null
     }
 
     fun emitMessage(message: String) {
@@ -463,6 +500,9 @@ class DialInViewModel(
         grinderName: String,
         grindUnit: GrindUnit,
         maintenanceThreshold: Int,
+        descalingThreshold: Int = 200,
+        grinderCleanThreshold: Int = 100,
+        photoData: String = "",
         fromWizard: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
@@ -482,7 +522,10 @@ class DialInViewModel(
                 machineName = machineName,
                 grinderName = grinderName,
                 grindUnit = grindUnit,
-                maintenanceThreshold = maintenanceThreshold
+                maintenanceThreshold = maintenanceThreshold,
+                descalingThreshold = descalingThreshold,
+                grinderCleanThreshold = grinderCleanThreshold,
+                photoData = photoData
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
@@ -500,16 +543,44 @@ class DialInViewModel(
         }
     }
 
-    fun resetMaintenance(context: Context, stationId: String) {
+    fun deleteStation(context: Context, stationId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.DELETING_STATION
+            val res = repository.deleteStation(hid, stationId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                if (_activeStationId.value == stationId) {
+                    _activeStationId.value = null
+                }
+                emitMessage(context.getString(R.string.stations_deleted_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun resetMaintenance(
+        context: Context,
+        stationId: String,
+        type: MaintenanceType = MaintenanceType.GROUP
+    ) {
         val hid = effectiveHouseholdId.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
             _busyAction.value = BusyAction.RESETTING_MAINTENANCE
-            val res = repository.resetStationMaintenance(hid, stationId)
+            val res = repository.resetStationMaintenance(hid, stationId, type)
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess {
-                emitMessage(context.getString(R.string.stations_maintenance_reset_success))
+                val msgRes = when (type) {
+                    MaintenanceType.GROUP -> R.string.stations_maintenance_reset_success
+                    MaintenanceType.DESCALING -> R.string.stations_descaling_reset_success
+                    MaintenanceType.GRINDER -> R.string.stations_grinder_reset_success
+                }
+                emitMessage(context.getString(msgRes))
             }.onFailure {
                 emitMessage(context.getString(R.string.error_generic))
             }
@@ -531,6 +602,8 @@ class DialInViewModel(
         variety: String = "",
         process: String = "",
         altitude: String = "",
+        photoData: String = "",
+        remainingWeightG: Double? = null,
         fromWizard: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
@@ -556,7 +629,9 @@ class DialInViewModel(
                 region = region,
                 variety = variety,
                 process = process,
-                altitude = altitude
+                altitude = altitude,
+                photoData = photoData,
+                remainingWeightG = remainingWeightG
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
@@ -602,6 +677,7 @@ class DialInViewModel(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoData: String = "",
         tastingNotes: List<String>,
         rating: Int,
         notes: String
@@ -615,7 +691,8 @@ class DialInViewModel(
             yieldG = yieldG,
             timeSeconds = timeSeconds,
             tastingNotes = coreNotes,
-            rating = rating
+            rating = rating,
+            waterTempC = waterTempC
         )
         viewModelScope.launch {
             _isBusy.value = true
@@ -629,6 +706,7 @@ class DialInViewModel(
                 timeSeconds = timeSeconds,
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
+                grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
                 rating = rating,
                 notes = notes,
@@ -638,8 +716,31 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess { logId ->
-                val newCount = station.shotCount + 1
-                val maintenanceDue = if (newCount >= station.maintenanceThreshold) newCount else null
+                val newShots = station.shotCount + 1
+                val newDescale = station.descalingCount + 1
+                val newGrinder = station.grinderCleanCount + 1
+                val dueLabels = mutableListOf<String>()
+                if (newShots >= station.maintenanceThreshold) {
+                    dueLabels += context.getString(R.string.maint_type_group_short, newShots, station.maintenanceThreshold)
+                }
+                if (newDescale >= station.descalingThreshold) {
+                    dueLabels += context.getString(R.string.maint_type_descaling_short, newDescale, station.descalingThreshold)
+                }
+                if (newGrinder >= station.grinderCleanThreshold) {
+                    dueLabels += context.getString(R.string.maint_type_grinder_short, newGrinder, station.grinderCleanThreshold)
+                }
+                val dueSummary = dueLabels.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                val maintenanceDue = if (newShots >= station.maintenanceThreshold) newShots else null
+
+                if (dueSummary != null) {
+                    MaintenanceNotificationHelper.showMaintenanceDueNotification(
+                        context = context,
+                        stationId = station.id,
+                        stationName = station.name,
+                        dueSummary = dueSummary
+                    )
+                }
+
                 _lastSavedFeedback.value = LastSavedFeedback(
                     logId = logId,
                     beanId = bean.id,
@@ -647,7 +748,8 @@ class DialInViewModel(
                     doseG = doseG,
                     isPinned = false,
                     maintenanceDueCount = maintenanceDue,
-                    maintenanceThreshold = if (maintenanceDue != null) station.maintenanceThreshold else null
+                    maintenanceThreshold = if (maintenanceDue != null) station.maintenanceThreshold else null,
+                    maintenanceDueSummary = dueSummary
                 )
                 emitMessage(context.getString(R.string.log_stock_deducted, DialInEngine.formatNumber(doseG)))
             }.onFailure {
@@ -665,6 +767,8 @@ class DialInViewModel(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        clearWaterTemp: Boolean = false,
+        grindPhotoData: String? = null,
         tastingNotes: List<String>,
         rating: Int,
         notes: String,
@@ -679,7 +783,8 @@ class DialInViewModel(
             yieldG = yieldG,
             timeSeconds = timeSeconds,
             tastingNotes = coreNotes,
-            rating = rating
+            rating = rating,
+            waterTempC = if (clearWaterTemp) null else waterTempC
         )
         viewModelScope.launch {
             _isBusy.value = true
@@ -692,6 +797,8 @@ class DialInViewModel(
                 timeSeconds = timeSeconds,
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
+                clearWaterTemp = clearWaterTemp,
+                grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
                 rating = rating,
                 notes = notes,

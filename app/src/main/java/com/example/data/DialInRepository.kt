@@ -33,6 +33,10 @@ import kotlin.random.Random
 class BlockedMemberException : Exception("blocked")
 class InviteCodeNotFoundException : Exception("invite_not_found")
 
+enum class MaintenanceType {
+    GROUP, DESCALING, GRINDER
+}
+
 class DialInRepository(private val db: FirebaseFirestore) {
 
     constructor(context: Context) : this(
@@ -596,13 +600,19 @@ class DialInRepository(private val db: FirebaseFirestore) {
         machineName: String,
         grinderName: String,
         grindUnit: GrindUnit,
-        maintenanceThreshold: Int
+        maintenanceThreshold: Int,
+        descalingThreshold: Int = 200,
+        grinderCleanThreshold: Int = 100,
+        photoData: String = ""
     ): Result<String> {
         var path = "households/$householdId/stations"
         return try {
             requireUserId()
             val col = db.collection("households").document(householdId).collection("stations")
             val threshold = maintenanceThreshold.coerceIn(1, 1000)
+            val safeDescale = descalingThreshold.coerceIn(1, 2000)
+            val safeGrinder = grinderCleanThreshold.coerceIn(1, 2000)
+            val safePhoto = photoData.take(200_000)
             if (existingId.isNullOrBlank()) {
                 val ref = col.document()
                 path = ref.path
@@ -615,6 +625,11 @@ class DialInRepository(private val db: FirebaseFirestore) {
                         "grindUnit" to grindUnit.wireValue,
                         "shotCount" to 0,
                         "maintenanceThreshold" to threshold,
+                        "descalingCount" to 0,
+                        "descalingThreshold" to safeDescale,
+                        "grinderCleanCount" to 0,
+                        "grinderCleanThreshold" to safeGrinder,
+                        "photoData" to safePhoto,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -631,6 +646,9 @@ class DialInRepository(private val db: FirebaseFirestore) {
                         "grinderName" to grinderName.trim().take(80),
                         "grindUnit" to grindUnit.wireValue,
                         "maintenanceThreshold" to threshold,
+                        "descalingThreshold" to safeDescale,
+                        "grinderCleanThreshold" to safeGrinder,
+                        "photoData" to safePhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -644,24 +662,56 @@ class DialInRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun resetStationMaintenance(householdId: String, stationId: String): Result<Unit> {
+    suspend fun resetStationMaintenance(
+        householdId: String,
+        stationId: String,
+        type: MaintenanceType = MaintenanceType.GROUP
+    ): Result<Unit> {
         val path = "households/$householdId/stations/$stationId"
         return try {
             requireUserId()
+            val payload = when (type) {
+                MaintenanceType.GROUP -> mapOf(
+                    "shotCount" to 0,
+                    "lastCleanedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                MaintenanceType.DESCALING -> mapOf(
+                    "descalingCount" to 0,
+                    "lastDescaledAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                MaintenanceType.GRINDER -> mapOf(
+                    "grinderCleanCount" to 0,
+                    "lastGrinderCleanedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
             db.collection("households").document(householdId)
                 .collection("stations").document(stationId)
-                .update(
-                    mapOf(
-                        "shotCount" to 0,
-                        "lastCleanedAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .update(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStation(householdId: String, stationId: String): Result<Unit> {
+        val path = "households/$householdId/stations/$stationId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("stations").document(stationId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -699,7 +749,9 @@ class DialInRepository(private val db: FirebaseFirestore) {
         region: String = "",
         variety: String = "",
         process: String = "",
-        altitude: String = ""
+        altitude: String = "",
+        photoData: String = "",
+        remainingWeightG: Double? = null
     ): Result<String> {
         var path = "households/$householdId/beans"
         return try {
@@ -711,6 +763,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val cleanVariety = variety.trim().take(80)
             val cleanProcess = process.trim().take(80)
             val cleanAltitude = altitude.trim().take(40)
+            val safePhoto = photoData.take(200_000)
             if (existingId.isNullOrBlank()) {
                 val weight = DialInEngine.roundTo2(initialWeightG.coerceIn(1.0, 50000.0))
                 val ref = col.document()
@@ -729,6 +782,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "variety" to cleanVariety,
                     "process" to cleanProcess,
                     "altitude" to cleanAltitude,
+                    "photoData" to safePhoto,
                     "restockCount" to 0,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -750,8 +804,12 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "variety" to cleanVariety,
                     "process" to cleanProcess,
                     "altitude" to cleanAltitude,
+                    "photoData" to safePhoto,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (remainingWeightG != null) {
+                    updates["remainingWeightG"] = DialInEngine.roundTo2(remainingWeightG.coerceIn(0.0, 50000.0))
+                }
                 ref.update(updates).await()
                 Result.success(existingId)
             }
@@ -824,6 +882,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoData: String = "",
         tastingNotes: List<String>,
         rating: Int,
         notes: String,
@@ -843,12 +902,15 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val safeGrind = DialInEngine.roundTo2(grindSetting.coerceIn(0.0, 5000.0))
             val safeTemp = waterTempC?.let { DialInEngine.roundTo2(it.coerceIn(60.0, 100.0)) }
             val safeRating = rating.coerceIn(1, 5)
+            val safeGrindPhoto = grindPhotoData.take(200_000)
 
             db.runTransaction { tx ->
                 val beanSnap = tx.get(beanRef)
                 val stationSnap = tx.get(stationRef)
                 val currentRem = (beanSnap.get("remainingWeightG") as? Number)?.toDouble() ?: 0.0
                 val currentShots = (stationSnap.get("shotCount") as? Number)?.toInt() ?: 0
+                val currentDescale = (stationSnap.get("descalingCount") as? Number)?.toInt() ?: 0
+                val currentGrinder = (stationSnap.get("grinderCleanCount") as? Number)?.toInt() ?: 0
                 val nextRem = DialInEngine.roundTo2(max(0.0, currentRem - safeDose))
 
                 val logPayload = mapOf(
@@ -862,6 +924,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "timeSeconds" to safeTime,
                     "grindSetting" to safeGrind,
                     "waterTempC" to safeTemp,
+                    "grindPhotoData" to safeGrindPhoto,
                     "tastingNotes" to tastingNotes.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12),
                     "rating" to safeRating,
                     "notes" to notes.trim().take(500),
@@ -883,6 +946,8 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     stationRef,
                     mapOf(
                         "shotCount" to (currentShots + 1),
+                        "descalingCount" to (currentDescale + 1),
+                        "grinderCleanCount" to (currentGrinder + 1),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -904,6 +969,8 @@ class DialInRepository(private val db: FirebaseFirestore) {
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        clearWaterTemp: Boolean = false,
+        grindPhotoData: String? = null,
         tastingNotes: List<String>,
         rating: Int,
         notes: String,
@@ -925,8 +992,13 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 "recommendation" to recommendation.take(300),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (waterTempC != null) {
+            if (clearWaterTemp) {
+                updates["waterTempC"] = FieldValue.delete()
+            } else if (waterTempC != null) {
                 updates["waterTempC"] = DialInEngine.roundTo2(waterTempC.coerceIn(60.0, 100.0))
+            }
+            if (grindPhotoData != null) {
+                updates["grindPhotoData"] = grindPhotoData.take(200_000)
             }
             db.collection("households").document(householdId)
                 .collection("brewLogs").document(logId)
@@ -1010,10 +1082,14 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     }
                     if (stationSnap.exists()) {
                         val currentShots = (stationSnap.get("shotCount") as? Number)?.toInt() ?: 0
+                        val currentDescale = (stationSnap.get("descalingCount") as? Number)?.toInt() ?: 0
+                        val currentGrinder = (stationSnap.get("grinderCleanCount") as? Number)?.toInt() ?: 0
                         tx.update(
                             stationRef,
                             mapOf(
                                 "shotCount" to max(0, currentShots - 1),
+                                "descalingCount" to max(0, currentDescale - 1),
+                                "grinderCleanCount" to max(0, currentGrinder - 1),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )

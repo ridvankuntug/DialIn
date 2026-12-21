@@ -87,7 +87,10 @@
     <string name="rec_espresso_high_ratio_bitter">Oran yüksek ve acı: çıktıyı kısalt (1:2.0 civarı).</string>
     <string name="rec_espresso_low_ratio_sour">Oran düşük ve ekşi: çıktıyı 3–5g artırarak uzat.</string>
     <string name="rec_espresso_sour_balanced_time">Süre uygun ama ekşi: su sıcaklığını 1°C artır veya çıktıyı uzat.</string>
+    <string name="rec_espresso_sour_high_temp">Süre uygun ama ekşi ve sıcaklık yüksek (%1$s°C): sıcaklığı daha fazla artırma; çıktıyı 3–5g uzat veya öğütmeyi incelt.</string>
+    <string name="rec_espresso_sour_low_temp">Süre uygun ama ekşi ve sıcaklık düşük (%1$s°C): su sıcaklığını 1–2°C artır veya çıktıyı biraz uzat.</string>
     <string name="rec_espresso_bitter_balanced_time">Süre uygun ama acı/kuru: çıktıyı 2–4g kısalt veya öğütmeyi aç.</string>
+    <string name="rec_espresso_bitter_high_temp">Süre uygun ama acı ve sıcaklık yüksek (%1$s°C): su sıcaklığını 1–2°C düşür veya çıktıyı 2–3g kısalt.</string>
     <string name="rec_espresso_sweet_spot">Harika denge! Bu ayarı Sweet Spot olarak sabitleyebilirsin.</string>
     <string name="rec_espresso_keep">Dengeli aralıkta: küçük bir öğütme adımıyla tatlılığı öne çıkar.</string>
 
@@ -99,7 +102,10 @@
     <string name="rec_filter_high_ratio_watery">Oran yüksek ve sulu: kahveyi artır veya suyu azalt (1:16).</string>
     <string name="rec_filter_low_ratio_heavy">Oran yoğun ve acı: daha dengeli gövde için suyu biraz artır.</string>
     <string name="rec_filter_sour_balanced_time">Süre iyi ama ekşi: su sıcaklığını yükselt veya dökümü biraz uzat.</string>
+    <string name="rec_filter_sour_high_temp">Süre iyi ama ekşi ve sıcaklık yüksek (%1$s°C): öğütmeyi incelt veya döküm süresini uzat.</string>
+    <string name="rec_filter_sour_low_temp">Süre iyi ama ekşi ve sıcaklık düşük (%1$s°C): su sıcaklığını 93–95°C aralığına yükselt.</string>
     <string name="rec_filter_bitter_balanced_time">Süre iyi ama acı/kuru: su sıcaklığını 2°C düşür veya nazik dök.</string>
+    <string name="rec_filter_bitter_high_temp">Süre iyi ama acı ve sıcaklık yüksek (%1$s°C): su sıcaklığını 2–3°C düşür (91–93°C).</string>
     <string name="rec_filter_sweet_spot">Mükemmel filtre dengesi! Bu tarifi Sweet Spot olarak sabitle.</string>
     <string name="rec_filter_keep">İdeal filtre aralığında: tatlılığı artırmak için sıcaklığı koru.</string>
 
@@ -139,6 +145,10 @@
     <string name="log_stock_deducted">Stok güncellendi (-%1$s g)</string>
     <string name="log_maintenance_alert">Bakım zamanı! %1$d / %2$d shot doldu.</string>
     <string name="log_zero_stock_warning">Stok tükendi; yine de kayıt tutulabilir.</string>
+    <string name="log_ratio_lock">Oran Kilidi</string>
+    <string name="log_ratio_locked_fmt">Kilitli (%1$s)</string>
+    <string name="log_ratio_unlock_hint">Çıktıyı elle değiştirirsen kilit otomatik açılır ve sapma oranını görürsün.</string>
+    <string name="log_recipe_loaded">Seçilen tarif forma yüklendi</string>
 
     <!-- Beans Screen -->
     <string name="beans_title">Çekirdek Kavanozları</string>
@@ -196,6 +206,8 @@
     <string name="beans_empty_desc">İlk çekirdek kavanozunu ekleyip stok ve tat takibine başla.</string>
     <string name="beans_validation_error">Lütfen çekirdek adı, kavrum tarihi (YYYY-AA-GG) ve geçerli gramaj girin.</string>
     <string name="beans_restock_count_badge">%1$d× yenilendi</string>
+    <string name="beans_form_remaining_weight">Kalan Gramaj (g)</string>
+    <string name="beans_est_days_short">~%1$d gün</string>
 
     <!-- Stations Screen -->
     <string name="stations_title">İstasyonlar &amp; Bakım</string>
@@ -222,6 +234,28 @@
     <string name="stations_active_badge">Aktif</string>
     <string name="stations_validation_error">Lütfen istasyon, ekipman ve değirmen adını eksiksiz girin.</string>
     <string name="stations_last_cleaned">Son temizlik: %1$s</string>
+    <string name="stations_descaling_label">Kireç Çözme</string>
+    <string name="stations_grinder_clean_label">Değirmen Temizliği</string>
+    <string name="stations_form_descaling_threshold">Kireç Eşiği</string>
+    <string name="stations_form_grinder_threshold">Değirmen Eşiği</string>
+    <string name="stations_descaling_reset_success">Kireç çözme sayacı sıfırlandı</string>
+    <string name="stations_grinder_reset_success">Değirmen temizlik sayacı sıfırlandı</string>
+    <string name="stations_delete_title">İstasyonu Sil</string>
+    <string name="stations_delete_message">\"%1$s\" istasyonu silinecek. Geçmiş demleme kayıtları korunacaktır. Devam edilsin mi?</string>
+    <string name="stations_deleted_success">İstasyon silindi</string>
+    <string name="maint_type_group_short">Grup %1$d/%2$d</string>
+    <string name="maint_type_descaling_short">Kireç %1$d/%2$d</string>
+    <string name="maint_type_grinder_short">Değirmen %1$d/%2$d</string>
+    <string name="maint_due_banner">Bakım gerekli: %1$s</string>
+    <string name="maint_notif_channel_name">İstasyon Bakım Uyarıları</string>
+    <string name="maint_notif_channel_desc">Grup, kireç çözme ve değirmen temizlik eşikleri dolduğunda bildirim gönderir.</string>
+    <string name="maint_notif_title">%1$s · Bakım Zamanı</string>
+    <string name="maint_notif_toggle_title">Bakım Bildirimleri</string>
+    <string name="maint_notif_toggle_on">Açık — eşik dolduğunda yerel uyarı alırsın</string>
+    <string name="maint_notif_toggle_off">Kapalı — eşikler dolduğunda uyarı almak için izin ver</string>
+    <string name="maint_notif_enable_action">Aç</string>
+    <string name="maint_notif_enabled_msg">Bakım bildirimleri etkinleştirildi</string>
+    <string name="maint_notif_denied_msg">Bildirim izni verilmedi</string>
 
     <!-- History Screen -->
     <string name="history_title">Demleme Geçmişi</string>
@@ -240,6 +274,10 @@
     <string name="history_deleted_only">Kayıt silindi</string>
     <string name="history_owner_badge">Sen</string>
     <string name="history_unpin_sweet_spot">Sabiti Kaldır</string>
+    <string name="history_search_hint">Çekirdek, kavurucu, kişi veya not ara…</string>
+    <string name="history_filter_rating_4">4+ ★</string>
+    <string name="history_filter_rating_5">5 ★</string>
+    <string name="history_brew_again">Tekrar Demle</string>
 
     <!-- Household Screen -->
     <string name="household_title">Ortak Ev &amp; Profil</string>
@@ -275,8 +313,40 @@
     <string name="household_delete_confirm_action">Kalıcı Olarak Sil</string>
     <string name="household_deleted_success">Ev kalıcı olarak silindi</string>
     <string name="household_language_title">Dil</string>
-    <string name="household_language_value">Türkçe (Çoklu dil altyapısı hazır)</string>
+    <string name="household_language_value">Türkçe / English (Uygulama dili)</string>
+    <string name="household_language_change">Değiştir</string>
     <string name="household_sign_out">Çıkış Yap</string>
+
+    <!-- Stats -->
+    <string name="stats_title">Ev İstatistikleri</string>
+    <string name="stats_empty">İstatistik görmek için ilk demlemeni kaydet.</string>
+    <string name="stats_weekly">7 Gün</string>
+    <string name="stats_monthly">30 Gün</string>
+    <string name="stats_total">Toplam</string>
+    <string name="stats_avg_rating">Ortalama: %1$s / 5</string>
+    <string name="stats_top_bean">Favori: %1$s (%2$s★)</string>
+    <string name="stats_leaderboard">Barista Sıralaması</string>
+    <string name="stats_member_fmt">%1$d demleme · %2$s g</string>
+    <string name="stats_runout_title">Tahmini Bitiş Süresi</string>
+    <string name="stats_runout_days_fmt">%1$s g · ~%2$d gün</string>
+
+    <!-- Photos & Date Picker & Share -->
+    <string name="date_picker_open">Tarih seçiciyi aç</string>
+    <string name="photo_bean_label">Çekirdek Etiket Fotoğrafı</string>
+    <string name="photo_station_label">İstasyon Fotoğrafı</string>
+    <string name="photo_grind_label">Öğütme Ayarı Fotoğrafı</string>
+    <string name="photo_picker_hint">İsteğe bağlı · Galeri üzerinden ekle</string>
+    <string name="photo_tap_to_zoom">Büyütmek için fotoğrafa dokun</string>
+    <string name="photo_compressing">Fotoğraf hazırlanıyor…</string>
+    <string name="photo_add">Ekle</string>
+    <string name="photo_change">Değiştir</string>
+    <string name="photo_remove">Fotoğrafı kaldır</string>
+    <string name="photo_encode_error">Fotoğraf işlenemedi. Daha küçük bir görsel dene.</string>
+    <string name="action_share">Paylaş</string>
+    <string name="share_sweet_spot_header">DialIn · Sweet Spot Reçetesi</string>
+    <string name="share_recipe_header">DialIn · Demleme Reçetesi</string>
+    <string name="share_tasting_prefix">Tat</string>
+    <string name="share_rating_prefix">Puan</string>
 
     <!-- Common -->
     <string name="action_save">Kaydet</string>

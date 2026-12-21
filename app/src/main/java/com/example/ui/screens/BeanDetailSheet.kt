@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,9 +55,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DialInEngine
+import com.example.data.HouseholdStatsCalculator
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
+import com.example.data.model.BrewStation
+import com.example.ui.components.Base64PhotoThumbnail
+import com.example.ui.components.RecipeShareHelper
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
 import com.example.ui.theme.AmberContainer
@@ -82,6 +87,7 @@ private enum class ChartMetric { TIME, GRIND, RATING }
 fun BeanDetailSheet(
     bean: Bean,
     logs: List<BrewLog>,
+    stations: List<BrewStation> = emptyList(),
     onDismiss: () -> Unit,
     onRestock: () -> Unit,
     onEdit: () -> Unit,
@@ -95,6 +101,7 @@ fun BeanDetailSheet(
     }
     val sweetSpot = remember(beanLogs) { beanLogs.lastOrNull { it.isPinnedSweetSpot } }
     val resting = remember(bean) { DialInEngine.calculateRestingStatus(bean) }
+    val estimatedDaysLeft = remember(bean, logs) { HouseholdStatsCalculator.estimateDaysLeftForBean(bean, logs) }
     val shiftSummaries = remember(beanLogs) { DialInEngine.buildShiftSummaries(context, beanLogs) }
     var metric by remember { mutableStateOf(ChartMetric.TIME) }
 
@@ -118,17 +125,42 @@ fun BeanDetailSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = bean.name,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${bean.roaster} · ${stringResource(bean.methodEnum().labelRes)} · ${bean.roastDate}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (bean.photoData.isNotBlank()) {
+                        Base64PhotoThumbnail(
+                            photoData = bean.photoData,
+                            contentDescription = bean.name,
+                            size = 64.dp,
+                            cornerRadius = 14.dp
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = bean.name,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "${bean.roaster} · ${stringResource(bean.methodEnum().labelRes)} · ${bean.roastDate}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (estimatedDaysLeft != null && estimatedDaysLeft > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.stats_runout_days_fmt,
+                                    DialInEngine.formatNumber(bean.remainingWeightG),
+                                    estimatedDaysLeft
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (estimatedDaysLeft <= 4) AmberResting else CopperLight
+                            )
+                        }
+                    }
                 }
                 StatusPill(
                     text = if (resting.isResting) stringResource(R.string.beans_status_resting, resting.daysLeft)
@@ -254,12 +286,34 @@ fun BeanDetailSheet(
                             )
                         }
                         if (sweetSpot != null) {
-                            TextButton(onClick = { onUnpinSweetSpot(sweetSpot) }) {
-                                Text(
-                                    text = stringResource(R.string.history_unpin_sweet_spot),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        val st = stations.firstOrNull { it.id == sweetSpot.stationId }
+                                        RecipeShareHelper.shareRecipe(context, bean, st, sweetSpot)
+                                    },
+                                    modifier = Modifier.testTag("share_sweet_spot_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = stringResource(R.string.action_share),
+                                        tint = GoldSweetSpot,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_share),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GoldSweetSpot
+                                    )
+                                }
+                                TextButton(onClick = { onUnpinSweetSpot(sweetSpot) }) {
+                                    Text(
+                                        text = stringResource(R.string.history_unpin_sweet_spot),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -271,11 +325,26 @@ fun BeanDetailSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        Text(
-                            text = "${DialInEngine.formatNumber(sweetSpot.doseG)}g → ${DialInEngine.formatNumber(sweetSpot.yieldG)}g (${DialInEngine.formatRatio(sweetSpot.ratio())}) · ${DialInEngine.formatDuration(sweetSpot.timeSeconds)} · Öğütme ${DialInEngine.formatNumber(sweetSpot.grindSetting)}",
-                            style = DialInMonoStyle.copy(fontSize = 13.sp),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (sweetSpot.grindPhotoData.isNotBlank()) {
+                                Base64PhotoThumbnail(
+                                    photoData = sweetSpot.grindPhotoData,
+                                    contentDescription = stringResource(R.string.photo_grind_label),
+                                    size = 56.dp,
+                                    cornerRadius = 10.dp
+                                )
+                            }
+                            Text(
+                                text = "${DialInEngine.formatNumber(sweetSpot.doseG)}g → ${DialInEngine.formatNumber(sweetSpot.yieldG)}g (${DialInEngine.formatRatio(sweetSpot.ratio())}) · ${DialInEngine.formatDuration(sweetSpot.timeSeconds)} · Öğütme ${DialInEngine.formatNumber(sweetSpot.grindSetting)}",
+                                style = DialInMonoStyle.copy(fontSize = 13.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

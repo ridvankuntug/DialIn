@@ -744,7 +744,15 @@ fun DialInFeedbackCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                if (feedback.maintenanceDueCount != null && feedback.maintenanceThreshold != null) {
+                val maintText = feedback.maintenanceDueSummary?.takeIf { it.isNotBlank() }
+                    ?: if (feedback.maintenanceDueCount != null && feedback.maintenanceThreshold != null) {
+                        stringResource(
+                            R.string.log_maintenance_alert,
+                            feedback.maintenanceDueCount,
+                            feedback.maintenanceThreshold
+                        )
+                    } else null
+                if (maintText != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = TerracottaContainer,
@@ -764,11 +772,7 @@ fun DialInFeedbackCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = stringResource(
-                                    R.string.log_maintenance_alert,
-                                    feedback.maintenanceDueCount,
-                                    feedback.maintenanceThreshold
-                                ),
+                                text = maintText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TerracottaWarn
                             )

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,11 +63,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DialInEngine
+import com.example.data.HouseholdStatsCalculator
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.PerkUpFlavorCatalog
+import com.example.ui.components.Base64PhotoThumbnail
+import com.example.ui.components.IsoDatePickerField
+import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
 import com.example.ui.components.TastingNoteSelector
@@ -104,10 +109,13 @@ fun BeansScreen(
         region: String,
         variety: String,
         process: String,
-        altitude: String
+        altitude: String,
+        photoData: String,
+        remainingWeightG: Double?
     ) -> Unit,
     onRestockBean: (beanId: String, addedG: Double, newRoastDate: String) -> Unit,
-    onUnpinSweetSpot: (BrewLog) -> Unit
+    onUnpinSweetSpot: (BrewLog) -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
     var methodFilter by remember { mutableStateOf<BrewMethod?>(null) }
     var editingBean by remember { mutableStateOf<Bean?>(null) }
@@ -230,10 +238,14 @@ fun BeansScreen(
                         )
                     }
                     items(sortedEspresso, key = { it.id }) { bean ->
+                        val estDays = remember(bean, brewLogs) {
+                            HouseholdStatsCalculator.estimateDaysLeftForBean(bean, brewLogs)
+                        }
                         BeanCard(
                             bean = bean,
                             stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
+                            estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBean = bean },
                             onRestock = { restockingBean = bean },
                             onEdit = { editingBean = bean }
@@ -253,10 +265,14 @@ fun BeansScreen(
                         )
                     }
                     items(sortedFilter, key = { it.id }) { bean ->
+                        val estDays = remember(bean, brewLogs) {
+                            HouseholdStatsCalculator.estimateDaysLeftForBean(bean, brewLogs)
+                        }
                         BeanCard(
                             bean = bean,
                             stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
+                            estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBean = bean },
                             onRestock = { restockingBean = bean },
                             onEdit = { editingBean = bean }
@@ -283,6 +299,7 @@ fun BeansScreen(
         BeanDetailSheet(
             bean = fresh,
             logs = brewLogs,
+            stations = stations,
             onDismiss = { detailBean = null },
             onRestock = { restockingBean = fresh },
             onEdit = { editingBean = fresh },
@@ -301,7 +318,8 @@ fun BeansScreen(
                 showCreateDialog = false
                 editingBean = null
             },
-            onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+            onError = onShowMessage,
+            onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoData, remainingG ->
                 onSaveBean(
                     editingBean?.id,
                     name,
@@ -315,7 +333,9 @@ fun BeansScreen(
                     region,
                     variety,
                     process,
-                    altitude
+                    altitude,
+                    photoData,
+                    remainingG
                 )
                 showCreateDialog = false
                 editingBean = null
@@ -341,6 +361,7 @@ private fun BeanCard(
     bean: Bean,
     stationName: String?,
     hasSweetSpot: Boolean,
+    estimatedDaysLeft: Int?,
     onOpenDetail: () -> Unit,
     onRestock: () -> Unit,
     onEdit: () -> Unit
@@ -372,26 +393,40 @@ private fun BeanCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = bean.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = buildString {
-                            append(bean.roaster)
-                            if (!stationName.isNullOrBlank()) append(" · $stationName")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (bean.hasOriginInfo()) {
-                        Text(
-                            text = bean.originSummary(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CopperLight
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (bean.photoData.isNotBlank()) {
+                        Base64PhotoThumbnail(
+                            photoData = bean.photoData,
+                            contentDescription = bean.name,
+                            size = 52.dp,
+                            cornerRadius = 12.dp
                         )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = bean.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = buildString {
+                                append(bean.roaster)
+                                if (!stationName.isNullOrBlank()) append(" · $stationName")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (bean.hasOriginInfo()) {
+                            Text(
+                                text = bean.originSummary(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CopperLight
+                            )
+                        }
                     }
                 }
 
@@ -445,6 +480,12 @@ private fun BeanCard(
                                 text = stringResource(R.string.beans_status_low),
                                 containerColor = AmberContainer,
                                 contentColor = AmberResting
+                            )
+                        } else if (estimatedDaysLeft != null && estimatedDaysLeft > 0) {
+                            Text(
+                                text = stringResource(R.string.beans_est_days_short, estimatedDaysLeft),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (estimatedDaysLeft <= 4) AmberResting else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         if (bean.restockCount > 0) {
@@ -519,7 +560,8 @@ private fun BeanFormDialog(
     defaultMethod: BrewMethod,
     defaultStationId: String?,
     onDismiss: () -> Unit,
-    onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String) -> Unit
+    onError: (String) -> Unit,
+    onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String, String, Double?) -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var roaster by remember(existing) { mutableStateOf(existing?.roaster.orEmpty()) }
@@ -529,11 +571,15 @@ private fun BeanFormDialog(
     var weightText by remember(existing) {
         mutableStateOf(DialInEngine.formatNumber(existing?.initialWeightG ?: 250.0))
     }
+    var remainingText by remember(existing) {
+        mutableStateOf(DialInEngine.formatNumber(existing?.remainingWeightG ?: 250.0))
+    }
     var degassingText by remember(existing) { mutableStateOf((existing?.degassingDays ?: 4).toString()) }
     var region by remember(existing) { mutableStateOf(existing?.region.orEmpty()) }
     var variety by remember(existing) { mutableStateOf(existing?.variety.orEmpty()) }
     var process by remember(existing) { mutableStateOf(existing?.process.orEmpty()) }
     var altitude by remember(existing) { mutableStateOf(existing?.altitude.orEmpty()) }
+    var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
     var notes by remember(existing) { mutableStateOf(existing?.expectedTastingNotes?.toSet() ?: emptySet()) }
 
     val matchingStations = stations.filter { it.methodEnum() == method }
@@ -592,13 +638,18 @@ private fun BeanFormDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         FilterChip(
                             selected = stationId.isNullOrBlank(),
                             onClick = { stationId = null },
-                            label = { Text(stringResource(R.string.beans_form_station_none)) }
+                            label = { Text(stringResource(R.string.beans_form_station_none), maxLines = 1) }
                         )
-                        matchingStations.take(2).forEach { st ->
+                        matchingStations.forEach { st ->
                             FilterChip(
                                 selected = stationId == st.id,
                                 onClick = { stationId = st.id },
@@ -677,12 +728,11 @@ private fun BeanFormDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = roastDate,
-                    onValueChange = { roastDate = it.take(10) },
-                    label = { Text(stringResource(R.string.beans_form_roast_date)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                IsoDatePickerField(
+                    label = stringResource(R.string.beans_form_roast_date),
+                    valueIso = roastDate,
+                    onDateSelected = { roastDate = it },
+                    testTag = "bean_roast_date_picker"
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (existing == null) {
@@ -694,6 +744,17 @@ private fun BeanFormDialog(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
+                    } else {
+                        OutlinedTextField(
+                            value = remainingText,
+                            onValueChange = { remainingText = DialInEngine.sanitizeDecimalInput(it).take(8) },
+                            label = { Text(stringResource(R.string.beans_form_remaining_weight)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bean_remaining_weight_input")
+                        )
                     }
                     OutlinedTextField(
                         value = degassingText,
@@ -704,6 +765,13 @@ private fun BeanFormDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                PhotoAttachmentRow(
+                    label = stringResource(R.string.photo_bean_label),
+                    photoData = photoData,
+                    onPhotoChanged = { photoData = it },
+                    onError = onError,
+                    testTag = "bean_photo_attach_button"
+                )
                 Text(
                     text = stringResource(R.string.beans_form_expected_notes),
                     style = MaterialTheme.typography.labelMedium,
@@ -722,6 +790,9 @@ private fun BeanFormDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val editedRem = if (existing != null) {
+                        DialInEngine.parseDecimalInput(remainingText)?.coerceIn(0.0, 50000.0)
+                    } else null
                     onSave(
                         name,
                         roaster,
@@ -734,7 +805,9 @@ private fun BeanFormDialog(
                         region,
                         variety,
                         process,
-                        altitude
+                        altitude,
+                        photoData,
+                        editedRem
                     )
                 },
                 enabled = name.isNotBlank() && roaster.isNotBlank()
@@ -778,12 +851,11 @@ private fun RestockBeanDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = newDate,
-                    onValueChange = { newDate = it.take(10) },
-                    label = { Text(stringResource(R.string.beans_restock_roast_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                IsoDatePickerField(
+                    label = stringResource(R.string.beans_restock_roast_label),
+                    valueIso = newDate,
+                    onDateSelected = { newDate = it },
+                    testTag = "restock_roast_date_picker"
                 )
             }
         },

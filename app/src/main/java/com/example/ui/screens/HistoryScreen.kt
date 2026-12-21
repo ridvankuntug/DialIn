@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -23,11 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -62,11 +69,15 @@ import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
+import com.example.data.model.GrindUnit
 import com.example.data.model.HouseholdMember
 import com.example.data.model.PerkUpFlavorCatalog
+import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.NumericStepperCard
+import com.example.ui.components.PhotoAttachmentRow
+import com.example.ui.components.RecipeShareHelper
 import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -79,6 +90,7 @@ import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.GoldSweetSpot
+import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaWarn
 import kotlin.math.max
 
@@ -90,6 +102,7 @@ fun HistoryScreen(
     stations: List<BrewStation>,
     members: List<HouseholdMember>,
     onToggleSweetSpot: (beanId: String, logId: String, pin: Boolean) -> Unit,
+    onUseRecipe: (BrewLog) -> Unit = {},
     onUpdateLog: (
         log: BrewLog,
         method: BrewMethod,
@@ -98,24 +111,51 @@ fun HistoryScreen(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        clearWaterTemp: Boolean,
+        grindPhotoData: String?,
         tastingNotes: List<String>,
         rating: Int,
         notes: String
     ) -> Unit,
-    onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit
+    onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    var searchQuery by remember { mutableStateOf("") }
     var onlyMine by remember { mutableStateOf(false) }
     var onlySweetSpot by remember { mutableStateOf(false) }
+    var methodFilter by remember { mutableStateOf<BrewMethod?>(null) }
+    var stationFilterId by remember { mutableStateOf<String?>(null) }
     var beanFilterId by remember { mutableStateOf<String?>(null) }
+    var minRating by remember { mutableIntStateOf(0) }
 
     var editingLog by remember { mutableStateOf<BrewLog?>(null) }
     var deletingLog by remember { mutableStateOf<BrewLog?>(null) }
 
-    val filtered = remember(brewLogs, onlyMine, onlySweetSpot, beanFilterId, currentUserId) {
+    val beanMap = remember(beans) { beans.associateBy { it.id } }
+    val stationMap = remember(stations) { stations.associateBy { it.id } }
+
+    val filtered = remember(
+        brewLogs, searchQuery, onlyMine, onlySweetSpot, methodFilter,
+        stationFilterId, beanFilterId, minRating, currentUserId, beanMap, stationMap
+    ) {
+        val q = searchQuery.trim().lowercase()
         brewLogs.filter { log ->
-            (!onlyMine || log.userId == currentUserId) &&
-                (!onlySweetSpot || log.isPinnedSweetSpot) &&
-                (beanFilterId == null || log.beanId == beanFilterId)
+            val bean = beanMap[log.beanId]
+            val station = stationMap[log.stationId]
+            val matchesQuery = q.isEmpty() ||
+                (bean?.name?.lowercase()?.contains(q) == true) ||
+                (bean?.roaster?.lowercase()?.contains(q) == true) ||
+                (station?.name?.lowercase()?.contains(q) == true) ||
+                log.brewerName.lowercase().contains(q) ||
+                log.notes.lowercase().contains(q) ||
+                log.tastingNotes.any { it.lowercase().contains(q) }
+            val matchesMethod = methodFilter == null || (station?.methodEnum() ?: bean?.methodEnum()) == methodFilter
+            val matchesStation = stationFilterId == null || log.stationId == stationFilterId
+            val matchesBean = beanFilterId == null || log.beanId == beanFilterId
+            val matchesRating = minRating == 0 || log.rating >= minRating
+            matchesQuery && matchesMethod && matchesStation && matchesBean && matchesRating &&
+                (!onlyMine || log.userId == currentUserId) &&
+                (!onlySweetSpot || log.isPinnedSweetSpot)
         }
     }
 
@@ -132,6 +172,38 @@ fun HistoryScreen(
             )
         }
 
+        // Search Bar
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(80) },
+                placeholder = { Text(stringResource(R.string.history_search_hint)) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = CopperLight)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("history_search_input")
+            )
+        }
+
+        // Primary Filters
         item {
             Row(
                 modifier = Modifier
@@ -173,10 +245,35 @@ fun HistoryScreen(
                     ),
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
+                BrewMethod.entries.forEach { method ->
+                    FilterChip(
+                        selected = methodFilter == method,
+                        onClick = { methodFilter = if (methodFilter == method) null else method },
+                        label = { Text(stringResource(method.labelRes)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CopperContainer,
+                            selectedLabelColor = CopperLight
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+                FilterChip(
+                    selected = minRating == 4,
+                    onClick = { minRating = if (minRating == 4) 0 else 4 },
+                    label = { Text(stringResource(R.string.history_filter_rating_4)) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                FilterChip(
+                    selected = minRating == 5,
+                    onClick = { minRating = if (minRating == 5) 0 else 5 },
+                    label = { Text(stringResource(R.string.history_filter_rating_5)) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
             }
         }
 
-        if (beans.size > 1) {
+        // Station & Bean Secondary Filters
+        if (stations.size > 1 || beans.size > 1) {
             item {
                 Row(
                     modifier = Modifier
@@ -184,19 +281,29 @@ fun HistoryScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = beanFilterId == null,
-                        onClick = { beanFilterId = null },
-                        label = { Text(stringResource(R.string.beans_filter_all)) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    beans.forEach { b ->
-                        FilterChip(
-                            selected = beanFilterId == b.id,
-                            onClick = { beanFilterId = if (beanFilterId == b.id) null else b.id },
-                            label = { Text(b.name, maxLines = 1) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
+                    if (stations.size > 1) {
+                        stations.forEach { st ->
+                            FilterChip(
+                                selected = stationFilterId == st.id,
+                                onClick = { stationFilterId = if (stationFilterId == st.id) null else st.id },
+                                label = { Text(st.name, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CopperContainer,
+                                    selectedLabelColor = CopperLight
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                    if (beans.size > 1) {
+                        beans.forEach { b ->
+                            FilterChip(
+                                selected = beanFilterId == b.id,
+                                onClick = { beanFilterId = if (beanFilterId == b.id) null else b.id },
+                                label = { Text(b.name, maxLines = 1) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -212,8 +319,8 @@ fun HistoryScreen(
             }
         } else {
             items(filtered, key = { it.id }) { log ->
-                val bean = beans.firstOrNull { it.id == log.beanId }
-                val station = stations.firstOrNull { it.id == log.stationId }
+                val bean = beanMap[log.beanId]
+                val station = stationMap[log.stationId]
                 val member = members.firstOrNull { it.uid == log.userId }
                 val isOwner = log.userId == currentUserId
 
@@ -224,6 +331,7 @@ fun HistoryScreen(
                     brewerPhotoUrl = member?.photoUrl,
                     isOwner = isOwner,
                     onTogglePin = { onToggleSweetSpot(log.beanId, log.id, !log.isPinnedSweetSpot) },
+                    onUseRecipe = { onUseRecipe(log) },
                     onEdit = { editingLog = log },
                     onDelete = { deletingLog = log }
                 )
@@ -231,7 +339,6 @@ fun HistoryScreen(
         }
     }
 
-    // Delete Confirmation asking whether to restore stock & decrement maintenance
     deletingLog?.let { log ->
         AlertDialog(
             onDismissRequest = { deletingLog = null },
@@ -276,22 +383,26 @@ fun HistoryScreen(
         )
     }
 
-    // Owner Edit Dialog
     editingLog?.let { log ->
-        val station = stations.firstOrNull { it.id == log.stationId }
+        val station = stationMap[log.stationId]
+        val bean = beanMap[log.beanId]
         EditBrewLogDialog(
             log = log,
-            method = station?.methodEnum() ?: BrewMethod.ESPRESSO,
+            method = station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO,
+            grindUnit = station?.grindUnitEnum() ?: GrindUnit.CLICK,
             onDismiss = { editingLog = null },
-            onSave = { dose, yield, time, grind, temp, notesList, rating, text ->
+            onError = onShowMessage,
+            onSave = { dose, yield, time, grind, temp, clearTemp, photoData, notesList, rating, text ->
                 onUpdateLog(
                     log,
-                    station?.methodEnum() ?: BrewMethod.ESPRESSO,
+                    station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO,
                     dose,
                     yield,
                     time,
                     grind,
                     temp,
+                    clearTemp,
+                    photoData,
                     notesList,
                     rating,
                     text
@@ -310,9 +421,11 @@ private fun HistoryLogCard(
     brewerPhotoUrl: String?,
     isOwner: Boolean,
     onTogglePin: () -> Unit,
+    onUseRecipe: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -330,7 +443,6 @@ private fun HistoryLogCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Row: Brewer + Timestamp + Sweet Spot + Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -392,7 +504,7 @@ private fun HistoryLogCard(
                 }
             }
 
-            // Parameters HUD
+            // Parameters HUD + optional Grind Photo Thumbnail
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = EspressoElevated,
@@ -402,23 +514,33 @@ private fun HistoryLogCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${DialInEngine.formatNumber(log.doseG)}g → ${DialInEngine.formatNumber(log.yieldG)}g · ${DialInEngine.formatRatio(log.ratio())}",
-                        style = DialInMonoStyle.copy(fontSize = 13.sp),
-                        color = CopperLight
-                    )
-                    Text(
-                        text = "${DialInEngine.formatDuration(log.timeSeconds)} · #${DialInEngine.formatNumber(log.grindSetting)}",
-                        style = DialInMonoStyle.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    if (log.grindPhotoData.isNotBlank()) {
+                        Base64PhotoThumbnail(
+                            photoData = log.grindPhotoData,
+                            contentDescription = stringResource(R.string.photo_grind_label),
+                            size = 44.dp,
+                            cornerRadius = 8.dp
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${DialInEngine.formatNumber(log.doseG)}g → ${DialInEngine.formatNumber(log.yieldG)}g · ${DialInEngine.formatRatio(log.ratio())}",
+                            style = DialInMonoStyle.copy(fontSize = 13.sp),
+                            color = CopperLight
+                        )
+                        val tempSuffix = log.waterTempC?.let { " · ${DialInEngine.formatNumber(it)}°C" }.orEmpty()
+                        Text(
+                            text = "${DialInEngine.formatDuration(log.timeSeconds)} · #${DialInEngine.formatNumber(log.grindSetting)}$tempSuffix",
+                            style = DialInMonoStyle.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
 
-            // Side-by-side Expected vs Actual Tasting Profile
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.history_expected_vs_actual),
@@ -491,8 +613,43 @@ private fun HistoryLogCard(
                         )
                     }
                 }
-                if (isOwner) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    TextButton(
+                        onClick = onUseRecipe,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("use_recipe_${log.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Replay,
+                            contentDescription = null,
+                            tint = CopperLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.history_brew_again),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CopperLight
+                        )
+                    }
+                    IconButton(
+                        onClick = { RecipeShareHelper.shareRecipe(context, bean, station, log) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("share_log_${log.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = stringResource(R.string.action_share),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (isOwner) {
                         IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 Icons.Rounded.Edit,
@@ -525,21 +682,46 @@ private fun HistoryLogCard(
 private fun EditBrewLogDialog(
     log: BrewLog,
     method: BrewMethod,
+    grindUnit: GrindUnit,
     onDismiss: () -> Unit,
-    onSave: (Double, Double, Int, Double, Double?, List<String>, Int, String) -> Unit
+    onError: (String) -> Unit,
+    onSave: (Double, Double, Int, Double, Double?, Boolean, String, List<String>, Int, String) -> Unit
 ) {
     var doseG by remember(log) { mutableDoubleStateOf(log.doseG) }
     var yieldG by remember(log) { mutableDoubleStateOf(log.yieldG) }
     var timeSeconds by remember(log) { mutableIntStateOf(log.timeSeconds) }
     var grindSetting by remember(log) { mutableDoubleStateOf(log.grindSetting) }
+    var useTemp by remember(log) { mutableStateOf(log.waterTempC != null) }
+    var waterTempC by remember(log) { mutableDoubleStateOf(log.waterTempC ?: if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoData by remember(log) { mutableStateOf(log.grindPhotoData) }
     var tastingNotes by remember(log) { mutableStateOf(log.tastingNotes.toSet()) }
     var rating by remember(log) { mutableIntStateOf(log.rating) }
     var notes by remember(log) { mutableStateOf(log.notes) }
 
+    val ratio = DialInEngine.calculateRatio(doseG, yieldG)
+    val inIdealRatio = if (method == BrewMethod.ESPRESSO) {
+        ratio in DialInEngine.ESPRESSO_MIN_RATIO..DialInEngine.ESPRESSO_MAX_RATIO
+    } else {
+        ratio in DialInEngine.FILTER_MIN_RATIO..DialInEngine.FILTER_MAX_RATIO
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = EspressoSurface,
-        title = { Text(stringResource(R.string.history_edit_title)) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.history_edit_title))
+                StatusPill(
+                    text = DialInEngine.formatRatio(ratio),
+                    containerColor = EspressoElevated,
+                    contentColor = if (inIdealRatio) SageReady else CopperLight
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -576,6 +758,8 @@ private fun EditBrewLogDialog(
                     minValue = 1.0,
                     maxValue = 1200.0,
                     allowDecimals = false,
+                    helperBadge = if (method == BrewMethod.FILTER && timeSeconds >= 120)
+                        DialInEngine.formatDuration(timeSeconds) else null,
                     onValueChange = { timeSeconds = it.toInt().coerceIn(1, 1200) },
                     onDecrement = { timeSeconds = max(1, timeSeconds - if (method == BrewMethod.ESPRESSO) 1 else 5) },
                     onIncrement = { timeSeconds = (timeSeconds + if (method == BrewMethod.ESPRESSO) 1 else 5).coerceAtMost(1200) },
@@ -584,13 +768,47 @@ private fun EditBrewLogDialog(
                 NumericStepperCard(
                     label = stringResource(R.string.log_grind_label),
                     value = grindSetting,
-                    unitSuffix = "",
+                    unitSuffix = stringResource(grindUnit.labelRes),
                     minValue = 0.0,
                     maxValue = 5000.0,
                     onValueChange = { grindSetting = it },
-                    onDecrement = { grindSetting = DialInEngine.roundTo2(max(0.0, grindSetting - 0.5)) },
-                    onIncrement = { grindSetting = DialInEngine.roundTo2((grindSetting + 0.5).coerceAtMost(5000.0)) },
+                    onDecrement = { grindSetting = DialInEngine.roundTo2(max(0.0, grindSetting - grindUnit.step)) },
+                    onIncrement = { grindSetting = DialInEngine.roundTo2((grindSetting + grindUnit.step).coerceAtMost(5000.0)) },
                     tagPrefix = "edit_grind"
+                )
+                FilterChip(
+                    selected = useTemp,
+                    onClick = { useTemp = !useTemp },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Thermostat, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    label = { Text(stringResource(R.string.log_temp_label)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CopperContainer,
+                        selectedLabelColor = CopperLight,
+                        selectedLeadingIconColor = CopperLight
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                AnimatedVisibility(visible = useTemp) {
+                    NumericStepperCard(
+                        label = stringResource(R.string.log_temp_label),
+                        value = waterTempC,
+                        unitSuffix = "°C",
+                        minValue = 60.0,
+                        maxValue = 100.0,
+                        onValueChange = { waterTempC = it },
+                        onDecrement = { waterTempC = DialInEngine.roundTo2(max(60.0, waterTempC - 1.0)) },
+                        onIncrement = { waterTempC = DialInEngine.roundTo2((waterTempC + 1.0).coerceAtMost(100.0)) },
+                        tagPrefix = "edit_temp"
+                    )
+                }
+                PhotoAttachmentRow(
+                    label = stringResource(R.string.photo_grind_label),
+                    photoData = grindPhotoData,
+                    onPhotoChanged = { grindPhotoData = it },
+                    onError = onError,
+                    testTag = "edit_grind_photo_button"
                 )
                 TastingNoteSelector(
                     selectedNotes = tastingNotes,
@@ -613,9 +831,18 @@ private fun EditBrewLogDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val clearTemp = !useTemp && log.waterTempC != null
                     onSave(
-                        doseG, yieldG, timeSeconds, grindSetting,
-                        log.waterTempC, tastingNotes.toList(), rating, notes
+                        doseG,
+                        yieldG,
+                        timeSeconds,
+                        grindSetting,
+                        if (useTemp) waterTempC else null,
+                        clearTemp,
+                        grindPhotoData,
+                        tastingNotes.toList(),
+                        rating,
+                        notes
                     )
                 }
             ) {

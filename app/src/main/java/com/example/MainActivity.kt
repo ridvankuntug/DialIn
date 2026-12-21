@@ -239,6 +239,7 @@ private fun AuthenticatedApp(
     val busyAction by vm.busyAction.collectAsStateWithLifecycle()
     val pendingCreation by vm.pendingCreation.collectAsStateWithLifecycle()
     val lastSavedFeedback by vm.lastSavedFeedback.collectAsStateWithLifecycle()
+    val preloadedRecipe by vm.preloadedRecipe.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -390,10 +391,12 @@ private fun AuthenticatedApp(
                                             brewLogs = brewLogs,
                                             isBusy = isBusy,
                                             lastSavedFeedback = lastSavedFeedback,
+                                            preloadedRecipe = preloadedRecipe,
+                                            onConsumePreloadedRecipe = { vm.consumePreloadedRecipe() },
                                             onSelectBean = { vm.selectBean(it) },
                                             onGoToStations = { vm.selectTab(MainTab.STATIONS) },
                                             onGoToBeans = { vm.selectTab(MainTab.BEANS) },
-                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, notes, rating, text ->
+                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, grindPhoto, notes, rating, text ->
                                                 vm.logBrew(
                                                     context = context,
                                                     station = st,
@@ -403,6 +406,7 @@ private fun AuthenticatedApp(
                                                     timeSeconds = time,
                                                     grindSetting = grind,
                                                     waterTempC = temp,
+                                                    grindPhotoData = grindPhoto,
                                                     tastingNotes = notes,
                                                     rating = rating,
                                                     notes = text
@@ -426,7 +430,7 @@ private fun AuthenticatedApp(
                                             stations = stations,
                                             brewLogs = brewLogs,
                                             activeStation = activeStation,
-                                            onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude ->
+                                            onSaveBean = { existingId, name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoData, remainingG ->
                                                 vm.saveBean(
                                                     context = context,
                                                     existingId = existingId,
@@ -441,7 +445,9 @@ private fun AuthenticatedApp(
                                                     region = region,
                                                     variety = variety,
                                                     process = process,
-                                                    altitude = altitude
+                                                    altitude = altitude,
+                                                    photoData = photoData,
+                                                    remainingWeightG = remainingG
                                                 )
                                             },
                                             onRestockBean = { beanId, addedG, newDate ->
@@ -449,7 +455,8 @@ private fun AuthenticatedApp(
                                             },
                                             onUnpinSweetSpot = { log ->
                                                 vm.toggleSweetSpot(context, log.beanId, log.id, false)
-                                            }
+                                            },
+                                            onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
 
@@ -461,8 +468,13 @@ private fun AuthenticatedApp(
                                             beans = beans,
                                             activeStationId = activeStation?.id,
                                             onSelectActive = { vm.selectActiveStation(it) },
-                                            onResetMaintenance = { vm.resetMaintenance(context, it) },
-                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold ->
+                                            onResetMaintenance = { stationId, type ->
+                                                vm.resetMaintenance(context, stationId, type)
+                                            },
+                                            onDeleteStation = { stationId ->
+                                                vm.deleteStation(context, stationId)
+                                            },
+                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoData ->
                                                 vm.saveStation(
                                                     context = context,
                                                     existingId = existingId,
@@ -471,9 +483,13 @@ private fun AuthenticatedApp(
                                                     machineName = machine,
                                                     grinderName = grinder,
                                                     grindUnit = unit,
-                                                    maintenanceThreshold = threshold
+                                                    maintenanceThreshold = threshold,
+                                                    descalingThreshold = descaleThresh,
+                                                    grinderCleanThreshold = grinderThresh,
+                                                    photoData = photoData
                                                 )
-                                            }
+                                            },
+                                            onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
 
@@ -481,33 +497,37 @@ private fun AuthenticatedApp(
                                         is UiState.Loading -> LoadingCenter(message = stringResource(R.string.loading_history))
                                         is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
                                         is UiState.Success -> HistoryScreen(
-                                        currentUserId = currentUserId,
-                                        brewLogs = brewLogs,
-                                        beans = beans,
-                                        stations = stations,
-                                        members = members,
-                                        onToggleSweetSpot = { beanId, logId, pin ->
-                                            vm.toggleSweetSpot(context, beanId, logId, pin)
-                                        },
-                                        onUpdateLog = { log, method, dose, yield, time, grind, temp, notes, rating, text ->
-                                            vm.updateBrewLog(
-                                                context = context,
-                                                log = log,
-                                                method = method,
-                                                doseG = dose,
-                                                yieldG = yield,
-                                                timeSeconds = time,
-                                                grindSetting = grind,
-                                                waterTempC = temp,
-                                                tastingNotes = notes,
-                                                rating = rating,
-                                                notes = text
-                                            )
-                                        },
-                                        onDeleteLog = { log, restore ->
-                                            vm.deleteBrewLog(context, log, restore)
-                                        }
-                                    )
+                                            currentUserId = currentUserId,
+                                            brewLogs = brewLogs,
+                                            beans = beans,
+                                            stations = stations,
+                                            members = members,
+                                            onToggleSweetSpot = { beanId, logId, pin ->
+                                                vm.toggleSweetSpot(context, beanId, logId, pin)
+                                            },
+                                            onUseRecipe = { log -> vm.preloadRecipeForLog(log) },
+                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, photoData, notes, rating, text ->
+                                                vm.updateBrewLog(
+                                                    context = context,
+                                                    log = log,
+                                                    method = method,
+                                                    doseG = dose,
+                                                    yieldG = yield,
+                                                    timeSeconds = time,
+                                                    grindSetting = grind,
+                                                    waterTempC = temp,
+                                                    clearWaterTemp = clearTemp,
+                                                    grindPhotoData = photoData,
+                                                    tastingNotes = notes,
+                                                    rating = rating,
+                                                    notes = text
+                                                )
+                                            },
+                                            onDeleteLog = { log, restore ->
+                                                vm.deleteBrewLog(context, log, restore)
+                                            },
+                                            onShowMessage = { vm.emitMessage(it) }
+                                        )
                                     }
 
                                     MainTab.HOUSEHOLD -> HouseholdScreen(
@@ -515,6 +535,8 @@ private fun AuthenticatedApp(
                                         profile = profile,
                                         household = household,
                                         members = members,
+                                        beans = beans,
+                                        brewLogs = brewLogs,
                                         isBusy = isBusy,
                                         busyAction = busyAction,
                                         currentVersionLabel = updateVm.currentVersionLabel,

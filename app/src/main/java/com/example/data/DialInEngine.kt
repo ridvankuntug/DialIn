@@ -109,7 +109,8 @@ object DialInEngine {
         yieldG: Double,
         timeSeconds: Int,
         tastingNotes: List<TastingNote>,
-        rating: Int
+        rating: Int,
+        waterTempC: Double? = null
     ): DialInResult {
         val ratio = calculateRatio(doseG, yieldG)
         val hasSour = TastingNote.SOUR in tastingNotes
@@ -135,8 +136,14 @@ object DialInEngine {
                     DialInResult("rec_espresso_high_ratio_bitter", context.getString(R.string.rec_espresso_high_ratio_bitter))
                 ratio < ESPRESSO_MIN_RATIO && hasSour ->
                     DialInResult("rec_espresso_low_ratio_sour", context.getString(R.string.rec_espresso_low_ratio_sour))
+                hasSour && waterTempC != null && waterTempC >= 95.0 ->
+                    DialInResult("rec_espresso_sour_high_temp", context.getString(R.string.rec_espresso_sour_high_temp, formatNumber(waterTempC)))
+                hasSour && waterTempC != null && waterTempC <= 91.5 ->
+                    DialInResult("rec_espresso_sour_low_temp", context.getString(R.string.rec_espresso_sour_low_temp, formatNumber(waterTempC)))
                 hasSour ->
                     DialInResult("rec_espresso_sour_balanced_time", context.getString(R.string.rec_espresso_sour_balanced_time))
+                (hasBitter || hasDry) && waterTempC != null && waterTempC >= 94.0 ->
+                    DialInResult("rec_espresso_bitter_high_temp", context.getString(R.string.rec_espresso_bitter_high_temp, formatNumber(waterTempC)))
                 hasBitter || hasDry ->
                     DialInResult("rec_espresso_bitter_balanced_time", context.getString(R.string.rec_espresso_bitter_balanced_time))
                 rating >= 4 && hasSweetOrBalanced ->
@@ -160,8 +167,14 @@ object DialInEngine {
                     DialInResult("rec_filter_high_ratio_watery", context.getString(R.string.rec_filter_high_ratio_watery))
                 ratio < FILTER_MIN_RATIO && (hasBitter || hasDry) ->
                     DialInResult("rec_filter_low_ratio_heavy", context.getString(R.string.rec_filter_low_ratio_heavy))
+                hasSour && waterTempC != null && waterTempC >= 96.0 ->
+                    DialInResult("rec_filter_sour_high_temp", context.getString(R.string.rec_filter_sour_high_temp, formatNumber(waterTempC)))
+                hasSour && waterTempC != null && waterTempC <= 91.5 ->
+                    DialInResult("rec_filter_sour_low_temp", context.getString(R.string.rec_filter_sour_low_temp, formatNumber(waterTempC)))
                 hasSour ->
                     DialInResult("rec_filter_sour_balanced_time", context.getString(R.string.rec_filter_sour_balanced_time))
+                (hasBitter || hasDry) && waterTempC != null && waterTempC >= 95.0 ->
+                    DialInResult("rec_filter_bitter_high_temp", context.getString(R.string.rec_filter_bitter_high_temp, formatNumber(waterTempC)))
                 hasBitter || hasDry ->
                     DialInResult("rec_filter_bitter_balanced_time", context.getString(R.string.rec_filter_bitter_balanced_time))
                 rating >= 4 && hasSweetOrBalanced ->
@@ -204,10 +217,10 @@ object DialInEngine {
     }
 
     fun formatTimestamp(tsMillis: Long): String =
-        SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")).format(Date(tsMillis))
+        SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(tsMillis))
 
     fun formatDateShort(tsMillis: Long): String =
-        SimpleDateFormat("d MMM", Locale("tr", "TR")).format(Date(tsMillis))
+        SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(tsMillis))
 
     /**
      * Generates concise Turkish cause-and-effect summaries comparing consecutive brews

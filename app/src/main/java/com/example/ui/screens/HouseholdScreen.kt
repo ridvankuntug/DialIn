@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,11 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.HouseholdStatsCalculator
 import com.example.data.InviteLinkHelper
+import com.example.data.model.Bean
+import com.example.data.model.BrewLog
 import com.example.data.model.Household
 import com.example.data.model.HouseholdMember
 import com.example.data.model.UserProfile
 import com.example.ui.components.AppUpdateCard
+import com.example.ui.components.HouseholdStatsCard
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CopperContainer
@@ -83,6 +90,8 @@ fun HouseholdScreen(
     profile: UserProfile?,
     household: Household,
     members: List<HouseholdMember>,
+    beans: List<Bean> = emptyList(),
+    brewLogs: List<BrewLog> = emptyList(),
     isBusy: Boolean,
     busyAction: BusyAction,
     currentVersionLabel: String,
@@ -167,6 +176,14 @@ fun HouseholdScreen(
                     }
                 }
             }
+        }
+
+        // Household Consumption & Barista Stats
+        item {
+            val stats = remember(brewLogs, beans) {
+                HouseholdStatsCalculator.calculate(brewLogs, beans)
+            }
+            HouseholdStatsCard(stats = stats)
         }
 
         // Invite Code & Deep Link Card
@@ -455,7 +472,7 @@ fun HouseholdScreen(
             }
         }
 
-        // Language Info (Ready for multi-language)
+        // Language Settings (TR / EN via Android App Locale)
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -466,12 +483,12 @@ fun HouseholdScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(Icons.Rounded.Language, contentDescription = null, tint = CopperLight)
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.household_language_title),
                             style = MaterialTheme.typography.titleSmall,
@@ -482,6 +499,23 @@ fun HouseholdScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    TextButton(
+                        onClick = {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Intent(Settings.ACTION_APP_LOCALE_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.testTag("change_language_button")
+                    ) {
+                        Text(stringResource(R.string.household_language_change), color = CopperLight)
                     }
                 }
             }

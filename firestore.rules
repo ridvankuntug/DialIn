@@ -91,6 +91,11 @@ service cloud.firestore {
              isValidTimestamp(data.joinedAt);
     }
 
+    function isValidPhotoData(val) {
+      return val is string && val.size() <= 200000 &&
+             (val.size() == 0 || val.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isValidStation(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
              data.method in ['ESPRESSO', 'FILTER'] &&
@@ -99,7 +104,14 @@ service cloud.firestore {
              data.grindUnit in ['click', 'step', 'number', 'micron'] &&
              data.shotCount is int && data.shotCount >= 0 && data.shotCount <= 100000 &&
              data.maintenanceThreshold is int && data.maintenanceThreshold >= 1 && data.maintenanceThreshold <= 1000 &&
+             (!('descalingCount' in data) || (data.descalingCount is int && data.descalingCount >= 0 && data.descalingCount <= 100000)) &&
+             (!('descalingThreshold' in data) || (data.descalingThreshold is int && data.descalingThreshold >= 1 && data.descalingThreshold <= 2000)) &&
+             (!('grinderCleanCount' in data) || (data.grinderCleanCount is int && data.grinderCleanCount >= 0 && data.grinderCleanCount <= 100000)) &&
+             (!('grinderCleanThreshold' in data) || (data.grinderCleanThreshold is int && data.grinderCleanThreshold >= 1 && data.grinderCleanThreshold <= 2000)) &&
+             (!('photoData' in data) || isValidPhotoData(data.photoData)) &&
              (!('lastCleanedAt' in data) || isValidTimestamp(data.lastCleanedAt)) &&
+             (!('lastDescaledAt' in data) || isValidTimestamp(data.lastDescaledAt)) &&
+             (!('lastGrinderCleanedAt' in data) || isValidTimestamp(data.lastGrinderCleanedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -119,6 +131,7 @@ service cloud.firestore {
              (!('variety' in data) || (data.variety is string && data.variety.size() <= 80)) &&
              (!('process' in data) || (data.process is string && data.process.size() <= 80)) &&
              (!('altitude' in data) || (data.altitude is string && data.altitude.size() <= 40)) &&
+             (!('photoData' in data) || isValidPhotoData(data.photoData)) &&
              data.restockCount is int && data.restockCount >= 0 && data.restockCount <= 10000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -135,6 +148,7 @@ service cloud.firestore {
              data.timeSeconds is int && data.timeSeconds >= 1 && data.timeSeconds <= 1200 &&
              data.grindSetting is number && data.grindSetting >= 0 && data.grindSetting <= 5000 &&
              (!('waterTempC' in data) || (data.waterTempC is number && data.waterTempC >= 60 && data.waterTempC <= 100)) &&
+             (!('grindPhotoData' in data) || isValidPhotoData(data.grindPhotoData)) &&
              data.tastingNotes is list && data.tastingNotes.size() <= 12 &&
              (data.tastingNotes.size() == 0 || data.tastingNotes[0] is string) &&
              data.rating is int && data.rating >= 1 && data.rating <= 5 &&
@@ -276,7 +290,7 @@ service cloud.firestore {
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(stationId) &&
                          incoming().keys().hasAll(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'shotCount', 'maintenanceThreshold', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'shotCount', 'maintenanceThreshold', 'lastCleanedAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'shotCount', 'maintenanceThreshold', 'descalingCount', 'descalingThreshold', 'grinderCleanCount', 'grinderCleanThreshold', 'photoData', 'lastCleanedAt', 'lastDescaledAt', 'lastGrinderCleanedAt', 'createdAt', 'updatedAt']) &&
                          isValidStation(incoming());
 
         allow update: if (
@@ -286,11 +300,13 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           (
             // Action: Edit station details
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'maintenanceThreshold', 'updatedAt']) ||
-            // Action: Reset maintenance counter
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'method', 'machineName', 'grinderName', 'grindUnit', 'maintenanceThreshold', 'descalingThreshold', 'grinderCleanThreshold', 'photoData', 'updatedAt']) ||
+            // Action: Reset maintenance counters
             (incoming().shotCount == 0 && incoming().diff(existing()).affectedKeys().hasOnly(['shotCount', 'lastCleanedAt', 'updatedAt'])) ||
-            // Action: Increment / decrement shotCount on brew log create or restore-delete
-            incoming().diff(existing()).affectedKeys().hasOnly(['shotCount', 'updatedAt'])
+            (incoming().descalingCount == 0 && incoming().diff(existing()).affectedKeys().hasOnly(['descalingCount', 'lastDescaledAt', 'updatedAt'])) ||
+            (incoming().grinderCleanCount == 0 && incoming().diff(existing()).affectedKeys().hasOnly(['grinderCleanCount', 'lastGrinderCleanedAt', 'updatedAt'])) ||
+            // Action: Increment / decrement counters on brew log create or restore-delete
+            incoming().diff(existing()).affectedKeys().hasOnly(['shotCount', 'descalingCount', 'grinderCleanCount', 'updatedAt'])
           )
         );
 
@@ -305,7 +321,7 @@ service cloud.firestore {
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(beanId) &&
                          incoming().keys().hasAll(['name', 'roaster', 'method', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'restockCount', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'restockCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'photoData', 'restockCount', 'createdAt', 'updatedAt']) &&
                          isValidBean(incoming());
 
         allow update: if (
@@ -314,8 +330,8 @@ service cloud.firestore {
           isValidBean(incoming()) &&
           incoming().createdAt == existing().createdAt &&
           (
-            // Action: Edit bean metadata
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'updatedAt']) ||
+            // Action: Edit bean metadata & manual remaining weight correction
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'photoData', 'updatedAt']) ||
             // Action: Restock bean jar
             incoming().diff(existing()).affectedKeys().hasOnly(['initialWeightG', 'remainingWeightG', 'roastDate', 'restockCount', 'updatedAt']) ||
             // Action: Deduct / restore weight on brew log create or restore-delete
@@ -335,7 +351,7 @@ service cloud.firestore {
                          isValidId(logId) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
                          isValidBrewLog(incoming()) &&
                          exists(/databases/$(database)/documents/households/$(householdId)/beans/$(incoming().beanId)) &&
                          exists(/databases/$(database)/documents/households/$(householdId)/stations/$(incoming().stationId));
@@ -349,7 +365,7 @@ service cloud.firestore {
           (
             // Action: Author edits their own brew log
             (existing().userId == request.auth.uid &&
-             incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
+             incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
             // Action: Household member pins/unpins Sweet Spot
             incoming().diff(existing()).affectedKeys().hasOnly(['isPinnedSweetSpot', 'updatedAt'])
           )

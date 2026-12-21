@@ -193,13 +193,23 @@ data class BrewStation(
     val grindUnit: String = GrindUnit.CLICK.wireValue,
     val shotCount: Int = 0,
     val maintenanceThreshold: Int = 50,
+    val descalingCount: Int = 0,
+    val descalingThreshold: Int = 200,
+    val grinderCleanCount: Int = 0,
+    val grinderCleanThreshold: Int = 100,
+    val photoData: String = "",
     @ServerTimestamp val lastCleanedAt: Timestamp? = null,
+    @ServerTimestamp val lastDescaledAt: Timestamp? = null,
+    @ServerTimestamp val lastGrinderCleanedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun methodEnum(): BrewMethod = BrewMethod.fromWire(method)
     fun grindUnitEnum(): GrindUnit = GrindUnit.fromWire(grindUnit)
-    fun needsMaintenance(): Boolean = shotCount >= maintenanceThreshold
+    fun needsGroupClean(): Boolean = shotCount >= maintenanceThreshold
+    fun needsDescaling(): Boolean = descalingCount >= descalingThreshold
+    fun needsGrinderClean(): Boolean = grinderCleanCount >= grinderCleanThreshold
+    fun needsMaintenance(): Boolean = needsGroupClean() || needsDescaling() || needsGrinderClean()
 }
 
 @Keep
@@ -219,6 +229,7 @@ data class Bean(
     val variety: String = "",
     val process: String = "",
     val altitude: String = "",
+    val photoData: String = "",
     val restockCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -253,6 +264,7 @@ data class BrewLog(
     val timeSeconds: Int = 28,
     val grindSetting: Double = 10.0,
     val waterTempC: Double? = null,
+    val grindPhotoData: String = "",
     val tastingNotes: List<String> = emptyList(),
     val rating: Int = 3,
     val notes: String = "",

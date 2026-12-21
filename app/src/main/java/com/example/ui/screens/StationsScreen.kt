@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,18 +28,24 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CoffeeMaker
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,11 +64,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DialInEngine
+import com.example.data.MaintenanceNotificationHelper
+import com.example.data.MaintenanceType
 import com.example.data.model.Bean
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
+import com.example.ui.components.Base64PhotoThumbnail
 import com.example.ui.components.EmptyActionCard
+import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
@@ -76,7 +91,8 @@ fun StationsScreen(
     beans: List<Bean>,
     activeStationId: String?,
     onSelectActive: (String) -> Unit,
-    onResetMaintenance: (String) -> Unit,
+    onResetMaintenance: (String, MaintenanceType) -> Unit,
+    onDeleteStation: (String) -> Unit,
     onSaveStation: (
         existingId: String?,
         name: String,
@@ -84,11 +100,32 @@ fun StationsScreen(
         machineName: String,
         grinderName: String,
         grindUnit: GrindUnit,
-        threshold: Int
-    ) -> Unit
+        threshold: Int,
+        descalingThreshold: Int,
+        grinderCleanThreshold: Int,
+        photoData: String
+    ) -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var showCreate by remember { mutableStateOf(false) }
     var editingStation by remember { mutableStateOf<BrewStation?>(null) }
+    var deletingStation by remember { mutableStateOf<BrewStation?>(null) }
+    var notificationsGranted by remember {
+        mutableStateOf(MaintenanceNotificationHelper.hasNotificationPermission(context))
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsGranted = granted
+        onShowMessage(
+            context.getString(
+                if (granted) R.string.maint_notif_enabled_msg
+                else R.string.maint_notif_denied_msg
+            )
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -120,6 +157,68 @@ fun StationsScreen(
             }
         }
 
+        // Optional local maintenance notifications card (Android 13+ runtime permission)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = EspressoSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (notificationsGranted) SageReady.copy(alpha = 0.45f) else EspressoBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (notificationsGranted) Icons.Rounded.NotificationsActive
+                                else Icons.Rounded.NotificationsOff,
+                                contentDescription = null,
+                                tint = if (notificationsGranted) SageReady else CopperLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.maint_notif_toggle_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (notificationsGranted) R.string.maint_notif_toggle_on
+                                        else R.string.maint_notif_toggle_off
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (!notificationsGranted) {
+                            TextButton(
+                                onClick = {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                },
+                                modifier = Modifier.testTag("enable_maint_notifications_button")
+                            ) {
+                                Text(stringResource(R.string.maint_notif_enable_action), color = CopperLight)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (stations.isEmpty()) {
             item {
                 EmptyActionCard(
@@ -141,8 +240,9 @@ fun StationsScreen(
                     linkedBeanCount = linkedCount,
                     isActive = isActive,
                     onSetActive = { onSelectActive(station.id) },
-                    onResetMaintenance = { onResetMaintenance(station.id) },
-                    onEdit = { editingStation = station }
+                    onResetMaintenance = { type -> onResetMaintenance(station.id, type) },
+                    onEdit = { editingStation = station },
+                    onDelete = { deletingStation = station }
                 )
             }
         }
@@ -155,10 +255,48 @@ fun StationsScreen(
                 showCreate = false
                 editingStation = null
             },
-            onSave = { name, method, machine, grinder, unit, threshold ->
-                onSaveStation(editingStation?.id, name, method, machine, grinder, unit, threshold)
+            onError = onShowMessage,
+            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoData ->
+                onSaveStation(
+                    editingStation?.id,
+                    name,
+                    method,
+                    machine,
+                    grinder,
+                    unit,
+                    groupThresh,
+                    descaleThresh,
+                    grinderThresh,
+                    photoData
+                )
                 showCreate = false
                 editingStation = null
+            }
+        )
+    }
+
+    deletingStation?.let { station ->
+        AlertDialog(
+            onDismissRequest = { deletingStation = null },
+            containerColor = EspressoSurface,
+            title = { Text(stringResource(R.string.stations_delete_title)) },
+            text = { Text(stringResource(R.string.stations_delete_message, station.name)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteStation(station.id)
+                        deletingStation = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn),
+                    modifier = Modifier.testTag("confirm_delete_station_button")
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingStation = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -170,12 +308,11 @@ private fun StationCard(
     linkedBeanCount: Int,
     isActive: Boolean,
     onSetActive: () -> Unit,
-    onResetMaintenance: () -> Unit,
-    onEdit: () -> Unit
+    onResetMaintenance: (MaintenanceType) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val needsMaint = station.needsMaintenance()
-    val progress = (station.shotCount.toFloat() / station.maintenanceThreshold.coerceAtLeast(1).toFloat())
-        .coerceIn(0f, 1f)
 
     Card(
         modifier = Modifier
@@ -203,22 +340,36 @@ private fun StationCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = station.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${station.machineName} · ${station.grinderName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${stringResource(station.methodEnum().labelRes)} · ${stringResource(station.grindUnitEnum().labelRes)} · ${stringResource(R.string.stations_linked_beans, linkedBeanCount)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CopperLight
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (station.photoData.isNotBlank()) {
+                        Base64PhotoThumbnail(
+                            photoData = station.photoData,
+                            contentDescription = station.name,
+                            size = 54.dp,
+                            cornerRadius = 12.dp
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = station.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${station.machineName} · ${station.grinderName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${stringResource(station.methodEnum().labelRes)} · ${stringResource(station.grindUnitEnum().labelRes)} · ${stringResource(R.string.stations_linked_beans, linkedBeanCount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CopperLight
+                        )
+                    }
                 }
                 if (isActive) {
                     StatusPill(
@@ -230,104 +381,50 @@ private fun StationCard(
                 }
             }
 
-            // Maintenance Counter
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Build,
-                            contentDescription = null,
-                            tint = if (needsMaint) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.stations_maintenance_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (needsMaint) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (needsMaint) {
-                            StatusPill(
-                                text = stringResource(R.string.stations_maintenance_due),
-                                containerColor = TerracottaContainer,
-                                contentColor = TerracottaWarn
-                            )
-                        }
-                        Text(
-                            text = "${station.shotCount} / ${station.maintenanceThreshold}",
-                            style = DialInMonoStyle.copy(fontSize = 14.sp),
-                            color = if (needsMaint) TerracottaWarn else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = if (needsMaint) TerracottaWarn else MaterialTheme.colorScheme.primary,
-                    trackColor = EspressoElevated
-                )
-                station.lastCleanedAt?.toDate()?.time?.let { cleanedMs ->
-                    Text(
-                        text = stringResource(R.string.stations_last_cleaned, DialInEngine.formatDateShort(cleanedMs)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            // 3 Multi-Maintenance Progress Bars
+            MaintenanceProgressRow(
+                label = stringResource(R.string.stations_maintenance_label),
+                count = station.shotCount,
+                threshold = station.maintenanceThreshold,
+                lastResetMs = station.lastCleanedAt?.toDate()?.time,
+                onReset = { onResetMaintenance(MaintenanceType.GROUP) },
+                resetTag = "reset_maint_${station.id}"
+            )
+            MaintenanceProgressRow(
+                label = stringResource(R.string.stations_descaling_label),
+                count = station.descalingCount,
+                threshold = station.descalingThreshold,
+                lastResetMs = station.lastDescaledAt?.toDate()?.time,
+                onReset = { onResetMaintenance(MaintenanceType.DESCALING) },
+                resetTag = "reset_descale_${station.id}"
+            )
+            MaintenanceProgressRow(
+                label = stringResource(R.string.stations_grinder_clean_label),
+                count = station.grinderCleanCount,
+                threshold = station.grinderCleanThreshold,
+                lastResetMs = station.lastGrinderCleanedAt?.toDate()?.time,
+                onReset = { onResetMaintenance(MaintenanceType.GRINDER) },
+                resetTag = "reset_grinder_${station.id}"
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onResetMaintenance,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (needsMaint) TerracottaWarn else EspressoBorder
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("reset_maint_${station.id}")
-                ) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = if (needsMaint) TerracottaWarn else CopperLight,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.stations_maintenance_reset),
-                        color = if (needsMaint) TerracottaWarn else MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
                 if (!isActive) {
                     Button(
                         onClick = onSetActive,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
+                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("activate_station_${station.id}")
                     ) {
                         Text(stringResource(R.string.stations_set_active), style = MaterialTheme.typography.labelLarge)
                     }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
                 OutlinedButton(
                     onClick = onEdit,
@@ -337,6 +434,114 @@ private fun StationCard(
                 ) {
                     Text(stringResource(R.string.action_edit), color = MaterialTheme.colorScheme.onSurface)
                 }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("delete_station_${station.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = stringResource(R.string.action_delete),
+                        tint = TerracottaWarn,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaintenanceProgressRow(
+    label: String,
+    count: Int,
+    threshold: Int,
+    lastResetMs: Long?,
+    onReset: () -> Unit,
+    resetTag: String
+) {
+    val isDue = count >= threshold
+    val progress = (count.toFloat() / threshold.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = EspressoElevated,
+        border = BorderStroke(1.dp, if (isDue) TerracottaWarn.copy(alpha = 0.6f) else EspressoBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Build,
+                        contentDescription = null,
+                        tint = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isDue) {
+                        StatusPill(
+                            text = stringResource(R.string.stations_maintenance_due),
+                            containerColor = TerracottaContainer,
+                            contentColor = TerracottaWarn
+                        )
+                    }
+                    Text(
+                        text = "$count / $threshold",
+                        style = DialInMonoStyle.copy(fontSize = 12.sp),
+                        color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = onReset,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag(resetTag)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.stations_maintenance_reset),
+                            tint = if (isDue) TerracottaWarn else CopperLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.primary,
+                trackColor = EspressoSurface
+            )
+            if (lastResetMs != null) {
+                Text(
+                    text = stringResource(R.string.stations_last_cleaned, DialInEngine.formatDateShort(lastResetMs)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -346,7 +551,8 @@ private fun StationCard(
 private fun StationFormDialog(
     existing: BrewStation?,
     onDismiss: () -> Unit,
-    onSave: (String, BrewMethod, String, String, GrindUnit, Int) -> Unit
+    onError: (String) -> Unit,
+    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String) -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: BrewMethod.ESPRESSO) }
@@ -356,6 +562,13 @@ private fun StationFormDialog(
     var thresholdText by remember(existing) {
         mutableStateOf((existing?.maintenanceThreshold ?: 50).toString())
     }
+    var descaleText by remember(existing) {
+        mutableStateOf((existing?.descalingThreshold ?: 200).toString())
+    }
+    var grinderCleanText by remember(existing) {
+        mutableStateOf((existing?.grinderCleanThreshold ?: 100).toString())
+    }
+    var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -435,6 +648,13 @@ private fun StationFormDialog(
                         )
                     }
                 }
+                PhotoAttachmentRow(
+                    label = stringResource(R.string.photo_station_label),
+                    photoData = photoData,
+                    onPhotoChanged = { photoData = it },
+                    onError = onError,
+                    testTag = "station_photo_attach_button"
+                )
                 OutlinedTextField(
                     value = thresholdText,
                     onValueChange = { thresholdText = it.filter(Char::isDigit).take(4) },
@@ -443,6 +663,24 @@ private fun StationFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = descaleText,
+                        onValueChange = { descaleText = it.filter(Char::isDigit).take(4) },
+                        label = { Text(stringResource(R.string.stations_form_descaling_threshold)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = grinderCleanText,
+                        onValueChange = { grinderCleanText = it.filter(Char::isDigit).take(4) },
+                        label = { Text(stringResource(R.string.stations_form_grinder_threshold)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -454,7 +692,10 @@ private fun StationFormDialog(
                         machineName,
                         grinderName,
                         grindUnit,
-                        thresholdText.toIntOrNull()?.coerceIn(1, 1000) ?: 50
+                        thresholdText.toIntOrNull()?.coerceIn(1, 1000) ?: 50,
+                        descaleText.toIntOrNull()?.coerceIn(1, 2000) ?: 200,
+                        grinderCleanText.toIntOrNull()?.coerceIn(1, 2000) ?: 100,
+                        photoData
                     )
                 },
                 enabled = name.isNotBlank() && machineName.isNotBlank() && grinderName.isNotBlank()

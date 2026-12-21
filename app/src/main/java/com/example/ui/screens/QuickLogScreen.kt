@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -67,6 +69,7 @@ import com.example.data.model.PerkUpFlavorCatalog
 import com.example.ui.components.DialInFeedbackCard
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.NumericStepperCard
+import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -85,6 +88,7 @@ import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaContainer
 import com.example.ui.theme.TerracottaWarn
 import com.example.ui.viewmodel.LastSavedFeedback
+import com.example.ui.viewmodel.PreloadedBrewRecipe
 import kotlin.math.max
 
 @Composable
@@ -95,6 +99,8 @@ fun QuickLogScreen(
     brewLogs: List<BrewLog>,
     isBusy: Boolean,
     lastSavedFeedback: LastSavedFeedback?,
+    preloadedRecipe: PreloadedBrewRecipe? = null,
+    onConsumePreloadedRecipe: () -> Unit = {},
     onSelectBean: (String) -> Unit,
     onGoToStations: () -> Unit,
     onGoToBeans: () -> Unit,
@@ -106,6 +112,7 @@ fun QuickLogScreen(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        grindPhotoData: String,
         tastingNotes: List<String>,
         rating: Int,
         notes: String
@@ -177,6 +184,8 @@ fun QuickLogScreen(
     var doseG by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 18.0 else 15.0) }
     var yieldG by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 36.0 else 240.0) }
     var timeSeconds by remember(method) { mutableIntStateOf(if (method == BrewMethod.ESPRESSO) 28 else 180) }
+    var ratioLocked by remember(method) { mutableStateOf(false) }
+    var targetRatio by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 2.0 else 16.0) }
     var grindSetting by remember(activeStation.id) {
         mutableDoubleStateOf(
             when (grindUnit.wireValue) {
@@ -187,9 +196,30 @@ fun QuickLogScreen(
     }
     var useTemp by remember(method) { mutableStateOf(method == BrewMethod.FILTER) }
     var waterTempC by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoData by remember { mutableStateOf("") }
     var actualNotes by remember { mutableStateOf(setOf<String>()) }
     var rating by remember { mutableIntStateOf(4) }
     var notesText by remember { mutableStateOf("") }
+
+    LaunchedEffect(preloadedRecipe?.nonce) {
+        val recipe = preloadedRecipe ?: return@LaunchedEffect
+        doseG = recipe.doseG
+        yieldG = recipe.yieldG
+        timeSeconds = recipe.timeSeconds
+        grindSetting = recipe.grindSetting
+        ratioLocked = false
+        targetRatio = DialInEngine.calculateRatio(recipe.doseG, recipe.yieldG).let {
+            if (it > 0.0) DialInEngine.roundTo2(it) else targetRatio
+        }
+        if (recipe.waterTempC != null) {
+            useTemp = true
+            waterTempC = recipe.waterTempC
+        } else {
+            useTemp = false
+        }
+        onConsumePreloadedRecipe()
+        onShowMessage(context.getString(R.string.log_recipe_loaded))
+    }
 
     val beanLogs = remember(brewLogs, selectedBean.id) {
         brewLogs.filter { it.beanId == selectedBean.id }
@@ -229,8 +259,19 @@ fun QuickLogScreen(
             onDismiss = onDismissFeedback
         )
 
-        // Maintenance warning if station threshold reached
+        // Multi-maintenance warning if any station threshold is reached
         if (activeStation.needsMaintenance()) {
+            val dueParts = buildList {
+                if (activeStation.needsGroupClean()) {
+                    add(stringResource(R.string.maint_type_group_short, activeStation.shotCount, activeStation.maintenanceThreshold))
+                }
+                if (activeStation.needsDescaling()) {
+                    add(stringResource(R.string.maint_type_descaling_short, activeStation.descalingCount, activeStation.descalingThreshold))
+                }
+                if (activeStation.needsGrinderClean()) {
+                    add(stringResource(R.string.maint_type_grinder_short, activeStation.grinderCleanCount, activeStation.grinderCleanThreshold))
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = TerracottaContainer,
@@ -250,11 +291,7 @@ fun QuickLogScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = stringResource(
-                            R.string.log_maintenance_alert,
-                            activeStation.shotCount,
-                            activeStation.maintenanceThreshold
-                        ),
+                        text = stringResource(R.string.maint_due_banner, dueParts.joinToString(" · ")),
                         style = MaterialTheme.typography.labelLarge,
                         color = TerracottaWarn
                     )
@@ -480,7 +517,89 @@ fun QuickLogScreen(
             )
         }
 
-        // Tactile One-Handed Steppers with Direct 2-Decimal Manual Input (NO stopwatch)
+        // Target Ratio Lock Bar (manual yield edits always allowed & auto-unlock)
+        val ratioPresets = remember(method) {
+            if (method == BrewMethod.ESPRESSO) listOf(1.8, 2.0, 2.2, 2.5)
+            else listOf(15.0, 16.0, 17.0)
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = ratioLocked,
+                    onClick = {
+                        val next = !ratioLocked
+                        ratioLocked = next
+                        if (next) {
+                            val currentRatio = DialInEngine.calculateRatio(doseG, yieldG)
+                            if (currentRatio > 0.0) targetRatio = DialInEngine.roundTo2(currentRatio)
+                            yieldG = DialInEngine.roundTo2((doseG * targetRatio).coerceIn(1.0, 3000.0))
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (ratioLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (ratioLocked) {
+                                stringResource(R.string.log_ratio_locked_fmt, DialInEngine.formatRatio(targetRatio))
+                            } else {
+                                stringResource(R.string.log_ratio_lock)
+                            },
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CopperContainer,
+                        selectedLabelColor = CopperLight,
+                        selectedLeadingIconColor = CopperLight
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("ratio_lock_chip")
+                )
+
+                ratioPresets.forEach { preset ->
+                    val isPresetSelected = ratioLocked && kotlin.math.abs(targetRatio - preset) < 0.05
+                    FilterChip(
+                        selected = isPresetSelected,
+                        onClick = {
+                            targetRatio = preset
+                            ratioLocked = true
+                            yieldG = DialInEngine.roundTo2((doseG * preset).coerceIn(1.0, 3000.0))
+                        },
+                        label = { Text("1:${DialInEngine.formatNumber(preset)}", maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SageContainer,
+                            selectedLabelColor = SageReady
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+            if (!ratioLocked) {
+                Text(
+                    text = stringResource(R.string.log_ratio_unlock_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
+
+        // Tactile One-Handed Steppers with Direct 2-Decimal Manual Input
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -491,9 +610,26 @@ fun QuickLogScreen(
                 unitSuffix = "g",
                 minValue = 0.5,
                 maxValue = 200.0,
-                onValueChange = { doseG = it },
-                onDecrement = { doseG = DialInEngine.roundTo2(max(0.5, doseG - 0.5)) },
-                onIncrement = { doseG = DialInEngine.roundTo2((doseG + 0.5).coerceAtMost(200.0)) },
+                onValueChange = { nextDose ->
+                    doseG = nextDose
+                    if (ratioLocked) {
+                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                    }
+                },
+                onDecrement = {
+                    val nextDose = DialInEngine.roundTo2(max(0.5, doseG - 0.5))
+                    doseG = nextDose
+                    if (ratioLocked) {
+                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                    }
+                },
+                onIncrement = {
+                    val nextDose = DialInEngine.roundTo2((doseG + 0.5).coerceAtMost(200.0))
+                    doseG = nextDose
+                    if (ratioLocked) {
+                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                    }
+                },
                 tagPrefix = "dose",
                 modifier = Modifier.weight(1f)
             )
@@ -503,14 +639,25 @@ fun QuickLogScreen(
                 unitSuffix = "g",
                 minValue = 1.0,
                 maxValue = 3000.0,
-                onValueChange = { yieldG = it },
+                onValueChange = { nextYield ->
+                    yieldG = nextYield
+                    if (ratioLocked) {
+                        ratioLocked = false
+                    }
+                },
                 onDecrement = {
                     val step = if (method == BrewMethod.ESPRESSO) 1.0 else 10.0
                     yieldG = DialInEngine.roundTo2(max(1.0, yieldG - step))
+                    if (ratioLocked) {
+                        ratioLocked = false
+                    }
                 },
                 onIncrement = {
                     val step = if (method == BrewMethod.ESPRESSO) 1.0 else 10.0
                     yieldG = DialInEngine.roundTo2((yieldG + step).coerceAtMost(3000.0))
+                    if (ratioLocked) {
+                        ratioLocked = false
+                    }
                 },
                 tagPrefix = "yield",
                 modifier = Modifier.weight(1f)
@@ -604,6 +751,15 @@ fun QuickLogScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+
+        // Optional Grind Setting Photo (Zero-Permission Photo Picker)
+        PhotoAttachmentRow(
+            label = stringResource(R.string.photo_grind_label),
+            photoData = grindPhotoData,
+            onPhotoChanged = { grindPhotoData = it },
+            onError = onShowMessage,
+            testTag = "log_grind_photo_button"
+        )
 
         // Two-Layer Tasting Profile Comparison
         Surface(
@@ -699,11 +855,15 @@ fun QuickLogScreen(
                     timeSeconds,
                     grindSetting,
                     if (useTemp) waterTempC else null,
+                    grindPhotoData,
                     actualNotes.toList(),
                     rating,
                     notesText
                 )
+                actualNotes = emptySet()
+                rating = 4
                 notesText = ""
+                grindPhotoData = ""
             },
             enabled = !isBusy,
             shape = RoundedCornerShape(18.dp),
