@@ -2,11 +2,11 @@
     <string name="app_name">DialIn</string>
 
     <!-- Navigation Tabs -->
-    <string name="nav_log">Log</string>
+    <string name="nav_log">Brew</string>
     <string name="nav_beans">Beans</string>
-    <string name="nav_stations">Stations</string>
-    <string name="nav_history">History</string>
+    <string name="nav_stations">Station</string>
     <string name="nav_household">Home</string>
+    <string name="nav_settings">Settings</string>
 
     <!-- Auth Screen -->
     <string name="auth_tagline">Precision dial-in and better cups on your shared coffee bar.</string>
@@ -117,9 +117,11 @@
     <string name="log_no_bean_title">Bean jar is empty</string>
     <string name="log_no_bean_desc">Add a bean for this method and log your first brew.</string>
     <string name="log_go_beans">Add Bean</string>
+    <string name="brew_subtab_new">New Brew</string>
+    <string name="brew_subtab_history">History</string>
+    <string name="brew_subtab_history_count">History (%1$d)</string>
     <string name="log_bean_label">Bean</string>
-    <string name="log_show_all_beans">All</string>
-    <string name="log_matching_beans">%1$s only</string>
+    <string name="log_bean_select_cd">Select bean</string>
     <string name="log_copy_last">Copy Last</string>
     <string name="log_start_sweet_spot">Start from Sweet Spot</string>
     <string name="log_dose_label">Dose</string>
@@ -210,7 +212,7 @@
     <string name="beans_est_days_short">~%1$dd left</string>
 
     <!-- Stations Screen -->
-    <string name="stations_title">Stations &amp; Care</string>
+    <string name="stations_title">Station</string>
     <string name="stations_add">Add Station</string>
     <string name="stations_empty_title">No stations defined yet</string>
     <string name="stations_empty_desc">Add your machine or brewer setup to get started.</string>
@@ -230,8 +232,7 @@
     <string name="stations_maintenance_reset">Reset Counter</string>
     <string name="stations_maintenance_reset_success">Maintenance counter reset</string>
     <string name="stations_linked_beans">%1$d beans</string>
-    <string name="stations_set_active">Set Active</string>
-    <string name="stations_active_badge">Active</string>
+    <string name="stations_single_switch_hint">%1$d stations total; use the top dropdown to switch between them.</string>
     <string name="stations_validation_error">Please complete station, machine, and grinder names.</string>
     <string name="stations_last_cleaned">Last cleaned: %1$s</string>
     <string name="stations_descaling_label">Descaling</string>
@@ -280,10 +281,16 @@
     <string name="history_search_hint">Search bean, roaster, brewer, or notes…</string>
     <string name="history_filter_rating_4">4+ ★</string>
     <string name="history_filter_rating_5">5 ★</string>
+    <string name="history_filter_station_all">Station: All</string>
+    <string name="history_filter_bean_all">Bean: All</string>
     <string name="history_brew_again">Brew Again</string>
 
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_manage_action">Manage</string>
+
     <!-- Household Screen -->
-    <string name="household_title">Shared Home &amp; Profile</string>
+    <string name="household_title">Shared Home</string>
     <string name="household_invite_title">Invite Code &amp; Link</string>
     <string name="household_copy_code">Copy Code</string>
     <string name="household_copy_link">Copy Link</string>
@@ -349,11 +356,8 @@
     <string name="photo_change">Change</string>
     <string name="photo_remove">Remove photo</string>
     <string name="photo_encode_error">Could not process photo. Try a smaller image.</string>
-    <string name="photo_source_sheet_title">Choose Photo Source</string>
-    <string name="photo_source_camera">Take Photo with Camera</string>
-    <string name="photo_source_camera_desc">Capture a new photo directly</string>
-    <string name="photo_source_gallery">Choose from Gallery</string>
-    <string name="photo_source_gallery_desc">Pick from existing photos on device</string>
+    <string name="photo_action_camera">Camera</string>
+    <string name="photo_action_gallery">Gallery</string>
     <string name="photo_camera_launch_error">Unable to launch camera. Check that a camera app is available.</string>
     <string name="photo_local_storage_notice">Photos are stored on-device and synced temporarily across household members.</string>
     <string name="photo_syncing_cd">Downloading photo from household</string>

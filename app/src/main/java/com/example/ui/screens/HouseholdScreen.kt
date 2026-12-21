@@ -4,9 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,16 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,40 +61,27 @@ import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.Household
 import com.example.data.model.HouseholdMember
-import com.example.data.model.UserProfile
-import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.HouseholdStatsCard
 import com.example.ui.components.MemberAvatar
-import com.example.ui.components.StatusPill
-import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
 import com.example.ui.theme.DialInMonoStyle
 import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoSurface
-import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.GoldSweetSpot
 import com.example.ui.theme.TerracottaContainer
 import com.example.ui.theme.TerracottaWarn
 import com.example.ui.viewmodel.BusyAction
-import com.example.update.AppUpdateState
 
 @Composable
 fun HouseholdScreen(
     currentUserId: String,
-    profile: UserProfile?,
     household: Household,
     members: List<HouseholdMember>,
     beans: List<Bean> = emptyList(),
     brewLogs: List<BrewLog> = emptyList(),
     isBusy: Boolean,
     busyAction: BusyAction,
-    currentVersionLabel: String,
-    configuredRepoSlug: String,
-    isUpdateRepoConfigured: Boolean,
-    updateState: AppUpdateState,
-    onCheckUpdates: () -> Unit,
-    onOpenUpdateDialog: () -> Unit,
     onRegenerateCode: () -> Unit,
     onRemoveMember: (String) -> Unit,
     onBlockMember: (String) -> Unit,
@@ -108,7 +89,6 @@ fun HouseholdScreen(
     onSwitchHousehold: (String) -> Unit,
     onLeaveHousehold: () -> Unit,
     onDeleteHousehold: () -> Unit,
-    onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -132,52 +112,6 @@ fun HouseholdScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
-        }
-
-        // Profile Summary
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = EspressoSurface),
-                border = BorderStroke(1.dp, EspressoBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    MemberAvatar(
-                        displayName = profile?.displayName ?: "Barista",
-                        photoUrl = profile?.photoUrl,
-                        sizeDp = 50
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile?.displayName.orEmpty().ifBlank { stringResource(R.string.unknown_brewer) },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (!profile?.email.isNullOrBlank()) {
-                            Text(
-                                text = profile?.email.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (isAdmin) {
-                        StatusPill(
-                            text = stringResource(R.string.household_admin_badge),
-                            containerColor = GoldContainer,
-                            contentColor = GoldSweetSpot,
-                            icon = Icons.Rounded.Shield
-                        )
-                    }
-                }
-            }
         }
 
         // Household Consumption & Barista Stats
@@ -477,111 +411,26 @@ fun HouseholdScreen(
             }
         }
 
-        // Language Settings (TR / EN via Android App Locale)
+        // Leave / Back to Homes
         item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = EspressoSurface,
+            OutlinedButton(
+                onClick = {
+                    if (isAdmin) onLeaveHousehold() else showLeaveConfirm = true
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, EspressoBorder),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("leave_household_button")
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Language, contentDescription = null, tint = CopperLight)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.household_language_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.household_language_value),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                Intent(Settings.ACTION_APP_LOCALE_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                            } else {
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                            }
-                            runCatching { context.startActivity(intent) }
-                        },
-                        modifier = Modifier.testTag("change_language_button")
-                    ) {
-                        Text(stringResource(R.string.household_language_change), color = CopperLight)
-                    }
-                }
-            }
-        }
-
-        // In-App Update Card (GitHub Releases)
-        item {
-            AppUpdateCard(
-                currentVersionLabel = currentVersionLabel,
-                configuredRepoSlug = configuredRepoSlug,
-                isRepoConfigured = isUpdateRepoConfigured,
-                updateState = updateState,
-                onCheckUpdates = onCheckUpdates,
-                onOpenUpdateDialog = onOpenUpdateDialog
-            )
-        }
-
-        // Leave / Return & Sign Out
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        if (isAdmin) onLeaveHousehold() else showLeaveConfirm = true
-                    },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, EspressoBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .testTag("leave_household_button")
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (isAdmin) R.string.household_back_to_list else R.string.household_leave
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = onSignOut,
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = null,
-                        tint = TerracottaWarn,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.household_sign_out), color = TerracottaWarn)
-                }
+                Text(
+                    text = stringResource(
+                        if (isAdmin) R.string.household_back_to_list else R.string.household_leave
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

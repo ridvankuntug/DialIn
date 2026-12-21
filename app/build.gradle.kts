@@ -16,10 +16,8 @@ android {
     applicationId = "com.aistudio.dialin.kfrtvq"
     minSdk = 24
     targetSdk = 37
-    val majorVersionName = 7
-    val baseVersionCode = 12
-    versionCode = baseVersionCode
-    versionName = "$majorVersionName.$baseVersionCode"
+    versionCode = 13
+    versionName = "13.0"
 
     // GitHub Releases güncelleme kontrolü için repo adresi ("kullanici/repo").
     // Varsayılan adres ridvankuntug/DialIn olarak ayarlıdır; fork'larda CI veya Gradle parametresiyle değişir.

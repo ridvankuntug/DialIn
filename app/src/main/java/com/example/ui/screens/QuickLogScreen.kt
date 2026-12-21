@@ -21,8 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Inventory2
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -41,6 +45,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +76,7 @@ import com.example.ui.components.DialInFeedbackCard
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.NumericStepperCard
 import com.example.ui.components.PhotoAttachmentRow
+import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -144,19 +151,20 @@ fun QuickLogScreen(
 
     val method = activeStation.methodEnum()
     val grindUnit = activeStation.grindUnitEnum()
-    var showAllBeans by remember { mutableStateOf(false) }
 
-    val matchingBeans = remember(beans, method, activeStation.id) {
-        beans.filter { it.methodEnum() == method }
-            .sortedWith(
-                compareByDescending<Bean> { it.stationId == activeStation.id }
-                    .thenBy { it.isEmpty() }
-            )
+    // Show all household beans (user may brew filter beans on an espresso machine or vice versa),
+    // prioritizing beans linked to this station/method and non-empty jars first.
+    val orderedBeans = remember(beans, method, activeStation.id) {
+        beans.sortedWith(
+            compareByDescending<Bean> { it.stationId == activeStation.id }
+                .thenByDescending { it.methodEnum() == method }
+                .thenBy { it.isEmpty() }
+                .thenBy { it.name.lowercase() }
+        )
     }
-    val visibleBeans = if (showAllBeans || matchingBeans.isEmpty()) beans else matchingBeans
-    val selectedBean = visibleBeans.firstOrNull { it.id == selectedBeanId }
-        ?: visibleBeans.firstOrNull { !it.isEmpty() }
-        ?: visibleBeans.firstOrNull()
+    val selectedBean = orderedBeans.firstOrNull { it.id == selectedBeanId }
+        ?: orderedBeans.firstOrNull { !it.isEmpty() }
+        ?: orderedBeans.firstOrNull()
 
     LaunchedEffect(selectedBean?.id) {
         if (selectedBean != null && selectedBean.id != selectedBeanId) {
@@ -301,81 +309,132 @@ fun QuickLogScreen(
             }
         }
 
-        // Bean Selector Row (prioritizing matching method)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // Bean Selector Dropdown (scales cleanly for large bean collections; allows any bean on any station)
+        var beanMenuExpanded by remember { mutableStateOf(false) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = stringResource(R.string.log_bean_label),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (matchingBeans.isNotEmpty() && matchingBeans.size != beans.size) {
-                FilterChip(
-                    selected = showAllBeans,
-                    onClick = { showAllBeans = !showAllBeans },
-                    label = {
-                        Text(
-                            text = if (showAllBeans) stringResource(R.string.log_show_all_beans)
-                            else stringResource(R.string.log_matching_beans, stringResource(method.labelRes)),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            visibleBeans.forEach { bean ->
-                val isSelected = bean.id == selectedBean.id
+            Box(modifier = Modifier.fillMaxWidth()) {
                 Surface(
+                    onClick = { beanMenuExpanded = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = EspressoSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectBean(bean.id) }
-                        .testTag("log_bean_chip_${bean.id}"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) CopperContainer else EspressoSurface,
-                    border = BorderStroke(
-                        if (isSelected) 1.5.dp else 1.dp,
-                        if (isSelected) MaterialTheme.colorScheme.primary else EspressoBorder
-                    )
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .testTag("log_bean_dropdown")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column {
+                        if (selectedBean.hasAnyPhoto()) {
+                            SmartPhotoThumbnail(
+                                photoId = selectedBean.photoId,
+                                legacyPhotoData = selectedBean.photoData,
+                                contentDescription = selectedBean.name,
+                                size = 38.dp,
+                                cornerRadius = 10.dp
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(CopperContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Coffee,
+                                    contentDescription = null,
+                                    tint = CopperLight,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = bean.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) CopperLight else MaterialTheme.colorScheme.onSurface,
+                                text = selectedBean.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${DialInEngine.formatNumber(bean.remainingWeightG)} g",
-                                style = DialInMonoStyle.copy(fontSize = 11.sp),
-                                color = if (bean.isEmpty()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "${selectedBean.roaster} · ${stringResource(selectedBean.methodEnum().labelRes)} · ${DialInEngine.formatNumber(selectedBean.remainingWeightG)} g",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selectedBean.isEmpty()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = CopperLight,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = stringResource(R.string.log_bean_select_cd),
+                            tint = CopperLight,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = beanMenuExpanded,
+                    onDismissRequest = { beanMenuExpanded = false },
+                    containerColor = EspressoSurface,
+                    modifier = Modifier.widthIn(min = 260.dp, max = 380.dp)
+                ) {
+                    orderedBeans.forEach { bean ->
+                        val isSelected = bean.id == selectedBean.id
+                        DropdownMenuItem(
+                            modifier = Modifier.testTag("log_bean_option_${bean.id}"),
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = bean.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) CopperLight else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${bean.roaster} · ${stringResource(bean.methodEnum().labelRes)} · ${DialInEngine.formatNumber(bean.remainingWeightG)} g",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (bean.isEmpty()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = CopperLight,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                onSelectBean(bean.id)
+                                beanMenuExpanded = false
+                            }
+                        )
                     }
                 }
             }

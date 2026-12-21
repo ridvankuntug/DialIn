@@ -99,12 +99,11 @@ jobs:
       - name: Sürüm bilgisini çıkar
         id: version
         run: |
-          MAJOR_NAME=$(grep -m1 'val majorVersionName =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
-          BASE_CODE=$(grep -m1 'val baseVersionCode =' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
-          BASE_NAME="${MAJOR_NAME}.${BASE_CODE}"
-          TAG_NAME="v${BASE_NAME}"
-          echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${BASE_CODE}" >> "$GITHUB_OUTPUT"
+          VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -m1 -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG_NAME="v${VERSION_NAME}"
+          echo "base_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Birim testlerini çalıştır

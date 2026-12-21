@@ -2,11 +2,11 @@
     <string name="app_name">DialIn</string>
 
     <!-- Navigation Tabs -->
-    <string name="nav_log">Kayıt</string>
+    <string name="nav_log">Demle</string>
     <string name="nav_beans">Çekirdek</string>
     <string name="nav_stations">İstasyon</string>
-    <string name="nav_history">Geçmiş</string>
     <string name="nav_household">Ev</string>
+    <string name="nav_settings">Ayarlar</string>
 
     <!-- Auth Screen -->
     <string name="auth_tagline">Ortak kahve barında hassas ayar ve kusursuz fincan.</string>
@@ -117,9 +117,11 @@
     <string name="log_no_bean_title">Çekirdek kavanozun boş</string>
     <string name="log_no_bean_desc">Bu yöntem için bir çekirdek ekleyip ilk kaydını gir.</string>
     <string name="log_go_beans">Çekirdek Ekle</string>
+    <string name="brew_subtab_new">Yeni Demleme</string>
+    <string name="brew_subtab_history">Geçmiş</string>
+    <string name="brew_subtab_history_count">Geçmiş (%1$d)</string>
     <string name="log_bean_label">Çekirdek</string>
-    <string name="log_show_all_beans">Tümü</string>
-    <string name="log_matching_beans">Sadece %1$s</string>
+    <string name="log_bean_select_cd">Çekirdek seç</string>
     <string name="log_copy_last">Öncekini Kopyala</string>
     <string name="log_start_sweet_spot">Sweet Spot\'tan Başla</string>
     <string name="log_dose_label">Doz</string>
@@ -210,7 +212,7 @@
     <string name="beans_est_days_short">~%1$d gün</string>
 
     <!-- Stations Screen -->
-    <string name="stations_title">İstasyonlar &amp; Bakım</string>
+    <string name="stations_title">İstasyon</string>
     <string name="stations_add">İstasyon Ekle</string>
     <string name="stations_empty_title">Henüz istasyon tanımlı değil</string>
     <string name="stations_empty_desc">Kendi makine veya demleme ekipmanını ekleyerek başla.</string>
@@ -230,8 +232,7 @@
     <string name="stations_maintenance_reset">Bakımı Sıfırla</string>
     <string name="stations_maintenance_reset_success">Bakım sayacı sıfırlandı</string>
     <string name="stations_linked_beans">%1$d çekirdek</string>
-    <string name="stations_set_active">Aktif Yap</string>
-    <string name="stations_active_badge">Aktif</string>
+    <string name="stations_single_switch_hint">Toplam %1$d istasyon var; diğerlerine geçmek için üstteki menüyü kullanabilirsin.</string>
     <string name="stations_validation_error">Lütfen istasyon, ekipman ve değirmen adını eksiksiz girin.</string>
     <string name="stations_last_cleaned">Son temizlik: %1$s</string>
     <string name="stations_descaling_label">Kireç Çözme</string>
@@ -280,10 +281,16 @@
     <string name="history_search_hint">Çekirdek, kavurucu, kişi veya not ara…</string>
     <string name="history_filter_rating_4">4+ ★</string>
     <string name="history_filter_rating_5">5 ★</string>
+    <string name="history_filter_station_all">İstasyon: Tümü</string>
+    <string name="history_filter_bean_all">Çekirdek: Tümü</string>
     <string name="history_brew_again">Tekrar Demle</string>
 
+    <!-- Settings Screen -->
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_manage_action">Yönet</string>
+
     <!-- Household Screen -->
-    <string name="household_title">Ortak Ev &amp; Profil</string>
+    <string name="household_title">Ortak Ev</string>
     <string name="household_invite_title">Davet Kodu &amp; Linki</string>
     <string name="household_copy_code">Kodu Kopyala</string>
     <string name="household_copy_link">Linki Kopyala</string>
@@ -349,11 +356,8 @@
     <string name="photo_change">Değiştir</string>
     <string name="photo_remove">Fotoğrafı kaldır</string>
     <string name="photo_encode_error">Fotoğraf işlenemedi. Daha küçük bir görsel dene.</string>
-    <string name="photo_source_sheet_title">Fotoğraf Kaynağı Seç</string>
-    <string name="photo_source_camera">Kamera ile Çek</string>
-    <string name="photo_source_camera_desc">Doğrudan yeni bir fotoğraf çek</string>
-    <string name="photo_source_gallery">Galeriden Seç</string>
-    <string name="photo_source_gallery_desc">Cihazındaki mevcut görsellerden seç</string>
+    <string name="photo_action_camera">Kamera</string>
+    <string name="photo_action_gallery">Galeri</string>
     <string name="photo_camera_launch_error">Kamera açılamadı. Cihazında kamera uygulaması olduğundan emin ol.</string>
     <string name="photo_local_storage_notice">Fotoğraflar cihaz hafızasında tutulur ve ev üyeleri arasında geçici olarak eşitlenir.</string>
     <string name="photo_syncing_cd">Fotoğraf ev üyelerinden indiriliyor</string>

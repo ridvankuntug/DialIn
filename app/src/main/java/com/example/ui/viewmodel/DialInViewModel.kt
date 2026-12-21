@@ -13,6 +13,7 @@ import com.example.data.LocalPhotoStore
 import com.example.data.MaintenanceNotificationHelper
 import com.example.data.MaintenanceType
 import com.example.data.PhotoSyncCoordinator
+import com.example.data.SelectionPreferences
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
@@ -48,7 +49,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class MainTab {
-    LOG, BEANS, STATIONS, HISTORY, HOUSEHOLD
+    LOG, BEANS, STATIONS, HOUSEHOLD, SETTINGS
+}
+
+enum class BrewSubTab {
+    NEW_BREW, HISTORY
 }
 
 data class LastSavedFeedback(
@@ -99,7 +104,8 @@ enum class BusyAction {
 class DialInViewModel(
     val userId: String,
     private val repository: DialInRepository,
-    val localPhotoStore: LocalPhotoStore? = null
+    val localPhotoStore: LocalPhotoStore? = null,
+    private val selectionPreferences: SelectionPreferences? = null
 ) : ViewModel() {
 
     private val photoSyncCoordinator: PhotoSyncCoordinator? =
@@ -110,6 +116,9 @@ class DialInViewModel(
 
     private val _selectedTab = MutableStateFlow(MainTab.LOG)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _brewSubTab = MutableStateFlow(BrewSubTab.NEW_BREW)
+    val brewSubTab: StateFlow<BrewSubTab> = _brewSubTab.asStateFlow()
 
     private val _activeStationId = MutableStateFlow<String?>(null)
     val activeStationId: StateFlow<String?> = _activeStationId.asStateFlow()
@@ -218,7 +227,9 @@ class DialInViewModel(
                 .retryOnTransientPermissionDenied()
                 .map<List<BrewStation>, UiState<List<BrewStation>>> { list ->
                     if (_activeStationId.value == null || list.none { it.id == _activeStationId.value }) {
-                        _activeStationId.value = list.firstOrNull()?.id
+                        val savedId = selectionPreferences?.getLastStationId(userId, hid)
+                        _activeStationId.value = list.firstOrNull { it.id == savedId }?.id
+                            ?: list.firstOrNull()?.id
                     }
                     UiState.Success(list)
                 }
@@ -234,7 +245,10 @@ class DialInViewModel(
                 .retryOnTransientPermissionDenied()
                 .map<List<Bean>, UiState<List<Bean>>> { list ->
                     if (_selectedBeanId.value == null || list.none { it.id == _selectedBeanId.value }) {
-                        _selectedBeanId.value = list.firstOrNull { !it.isEmpty() }?.id ?: list.firstOrNull()?.id
+                        val savedId = selectionPreferences?.getLastBeanId(userId, hid)
+                        _selectedBeanId.value = list.firstOrNull { it.id == savedId }?.id
+                            ?: list.firstOrNull { !it.isEmpty() }?.id
+                            ?: list.firstOrNull()?.id
                     }
                     UiState.Success(list)
                 }
@@ -362,12 +376,22 @@ class DialInViewModel(
         _selectedTab.value = tab
     }
 
+    fun selectBrewSubTab(subTab: BrewSubTab) {
+        _brewSubTab.value = subTab
+    }
+
     fun selectActiveStation(stationId: String) {
         _activeStationId.value = stationId
+        effectiveHouseholdId.value?.let { hid ->
+            selectionPreferences?.setLastStationId(userId, hid, stationId)
+        }
     }
 
     fun selectBean(beanId: String) {
         _selectedBeanId.value = beanId
+        effectiveHouseholdId.value?.let { hid ->
+            selectionPreferences?.setLastBeanId(userId, hid, beanId)
+        }
     }
 
     fun dismissLastSavedFeedback() {
@@ -375,8 +399,8 @@ class DialInViewModel(
     }
 
     fun preloadRecipeForLog(log: BrewLog) {
-        _activeStationId.value = log.stationId
-        _selectedBeanId.value = log.beanId
+        selectActiveStation(log.stationId)
+        selectBean(log.beanId)
         _preloadedRecipe.value = PreloadedBrewRecipe(
             beanId = log.beanId,
             stationId = log.stationId,
@@ -386,6 +410,7 @@ class DialInViewModel(
             grindSetting = log.grindSetting,
             waterTempC = log.waterTempC
         )
+        _brewSubTab.value = BrewSubTab.NEW_BREW
         _selectedTab.value = MainTab.LOG
     }
 
@@ -672,7 +697,7 @@ class DialInViewModel(
                     repository.cleanupPhotoArtifacts(hid, oldPhotoId)
                     localPhotoStore?.deletePhoto(oldPhotoId)
                 }
-                _activeStationId.value = id
+                selectActiveStation(id)
                 if (fromWizard) {
                     _wizardCreatedMethod.value = method
                     _wizardCreatedStationId.value = id
@@ -702,6 +727,7 @@ class DialInViewModel(
                 }
                 if (_activeStationId.value == stationId) {
                     _activeStationId.value = null
+                    selectionPreferences?.setLastStationId(userId, hid, null)
                 }
                 emitMessage(context.getString(R.string.stations_deleted_success))
             }.onFailure {
@@ -796,9 +822,10 @@ class DialInViewModel(
                     repository.cleanupPhotoArtifacts(hid, oldPhotoId)
                     localPhotoStore?.deletePhoto(oldPhotoId)
                 }
-                _selectedBeanId.value = id
+                selectBean(id)
                 if (fromWizard) {
                     _showSetupWizard.value = false
+                    _brewSubTab.value = BrewSubTab.NEW_BREW
                     _selectedTab.value = MainTab.LOG
                 }
                 onSuccess()

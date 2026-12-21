@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,11 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DialInEngine
-import com.example.data.MaintenanceNotificationHelper
 import com.example.data.MaintenanceType
 import com.example.data.model.Bean
 import com.example.data.model.BrewMethod
@@ -80,8 +70,6 @@ import com.example.ui.theme.DialInMonoStyle
 import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoSurface
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaContainer
 import com.example.ui.theme.TerracottaWarn
 
@@ -90,7 +78,6 @@ fun StationsScreen(
     stations: List<BrewStation>,
     beans: List<Bean>,
     activeStationId: String?,
-    onSelectActive: (String) -> Unit,
     onResetMaintenance: (String, MaintenanceType) -> Unit,
     onDeleteStation: (String) -> Unit,
     onSaveStation: (
@@ -108,24 +95,11 @@ fun StationsScreen(
     ) -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
-    val context = LocalContext.current
     var showCreate by remember { mutableStateOf(false) }
     var editingStation by remember { mutableStateOf<BrewStation?>(null) }
     var deletingStation by remember { mutableStateOf<BrewStation?>(null) }
-    var notificationsGranted by remember {
-        mutableStateOf(MaintenanceNotificationHelper.hasNotificationPermission(context))
-    }
-
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        notificationsGranted = granted
-        onShowMessage(
-            context.getString(
-                if (granted) R.string.maint_notif_enabled_msg
-                else R.string.maint_notif_denied_msg
-            )
-        )
+    val displayedStation = remember(stations, activeStationId) {
+        stations.firstOrNull { it.id == activeStationId } ?: stations.firstOrNull()
     }
 
     LazyColumn(
@@ -158,69 +132,7 @@ fun StationsScreen(
             }
         }
 
-        // Optional local maintenance notifications card (Android 13+ runtime permission)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = EspressoSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (notificationsGranted) SageReady.copy(alpha = 0.45f) else EspressoBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (notificationsGranted) Icons.Rounded.NotificationsActive
-                                else Icons.Rounded.NotificationsOff,
-                                contentDescription = null,
-                                tint = if (notificationsGranted) SageReady else CopperLight,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.maint_notif_toggle_title),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(
-                                        if (notificationsGranted) R.string.maint_notif_toggle_on
-                                        else R.string.maint_notif_toggle_off
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (!notificationsGranted) {
-                            TextButton(
-                                onClick = {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                                modifier = Modifier.testTag("enable_maint_notifications_button")
-                            ) {
-                                Text(stringResource(R.string.maint_notif_enable_action), color = CopperLight)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (stations.isEmpty()) {
+        if (displayedStation == null) {
             item {
                 EmptyActionCard(
                     icon = Icons.Rounded.CoffeeMaker,
@@ -231,20 +143,28 @@ fun StationsScreen(
                 )
             }
         } else {
-            items(stations, key = { it.id }) { station ->
-                val isActive = station.id == activeStationId
+            item(key = displayedStation.id) {
                 val linkedCount = beans.count {
-                    it.stationId == station.id || (it.stationId.isNullOrBlank() && it.methodEnum() == station.methodEnum())
+                    it.stationId == displayedStation.id ||
+                        (it.stationId.isNullOrBlank() && it.methodEnum() == displayedStation.methodEnum())
                 }
                 StationCard(
-                    station = station,
+                    station = displayedStation,
                     linkedBeanCount = linkedCount,
-                    isActive = isActive,
-                    onSetActive = { onSelectActive(station.id) },
-                    onResetMaintenance = { type -> onResetMaintenance(station.id, type) },
-                    onEdit = { editingStation = station },
-                    onDelete = { deletingStation = station }
+                    onResetMaintenance = { type -> onResetMaintenance(displayedStation.id, type) },
+                    onEdit = { editingStation = displayedStation },
+                    onDelete = { deletingStation = displayedStation }
                 )
+            }
+            if (stations.size > 1) {
+                item {
+                    Text(
+                        text = stringResource(R.string.stations_single_switch_hint, stations.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
         }
     }
@@ -308,8 +228,6 @@ fun StationsScreen(
 private fun StationCard(
     station: BrewStation,
     linkedBeanCount: Int,
-    isActive: Boolean,
-    onSetActive: () -> Unit,
     onResetMaintenance: (MaintenanceType) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -323,12 +241,8 @@ private fun StationCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = EspressoSurface),
         border = BorderStroke(
-            if (isActive) 1.5.dp else 1.dp,
-            when {
-                needsMaint -> TerracottaWarn.copy(alpha = 0.7f)
-                isActive -> MaterialTheme.colorScheme.primary
-                else -> EspressoBorder
-            }
+            1.dp,
+            if (needsMaint) TerracottaWarn.copy(alpha = 0.7f) else EspressoBorder
         )
     ) {
         Column(
@@ -339,47 +253,33 @@ private fun StationCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (station.hasAnyPhoto()) {
-                        SmartPhotoThumbnail(
-                            photoId = station.photoId,
-                            legacyPhotoData = station.photoData,
-                            contentDescription = station.name,
-                            size = 54.dp,
-                            cornerRadius = 12.dp
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = station.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${station.machineName} · ${station.grinderName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${stringResource(station.methodEnum().labelRes)} · ${stringResource(station.grindUnitEnum().labelRes)} · ${stringResource(R.string.stations_linked_beans, linkedBeanCount)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CopperLight
-                        )
-                    }
+                if (station.hasAnyPhoto()) {
+                    SmartPhotoThumbnail(
+                        photoId = station.photoId,
+                        legacyPhotoData = station.photoData,
+                        contentDescription = station.name,
+                        size = 54.dp,
+                        cornerRadius = 12.dp
+                    )
                 }
-                if (isActive) {
-                    StatusPill(
-                        text = stringResource(R.string.stations_active_badge),
-                        containerColor = SageContainer,
-                        contentColor = SageReady,
-                        icon = Icons.Rounded.CheckCircle
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = station.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${station.machineName} · ${station.grinderName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${stringResource(station.methodEnum().labelRes)} · ${stringResource(station.grindUnitEnum().labelRes)} · ${stringResource(R.string.stations_linked_beans, linkedBeanCount)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CopperLight
                     )
                 }
             }
@@ -415,25 +315,13 @@ private fun StationCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!isActive) {
-                    Button(
-                        onClick = onSetActive,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("activate_station_${station.id}")
-                    ) {
-                        Text(stringResource(R.string.stations_set_active), style = MaterialTheme.typography.labelLarge)
-                    }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
                 OutlinedButton(
                     onClick = onEdit,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, EspressoBorder),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.action_edit), color = MaterialTheme.colorScheme.onSurface)
                 }

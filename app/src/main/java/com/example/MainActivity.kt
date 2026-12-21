@@ -31,16 +31,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.CoffeeMaker
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.CoffeeMaker
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +89,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
 import com.example.data.LocalPhotoStore
+import com.example.data.SelectionPreferences
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
@@ -98,10 +99,10 @@ import com.example.ui.components.DialInPhotoEnv
 import com.example.ui.components.LocalDialInPhotoEnv
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BeansScreen
-import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.BrewHubScreen
 import com.example.ui.screens.HouseholdGateScreen
 import com.example.ui.screens.HouseholdScreen
-import com.example.ui.screens.QuickLogScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupWizardScreen
 import com.example.ui.screens.StationsScreen
 import com.example.ui.theme.CopperContainer
@@ -112,6 +113,7 @@ import com.example.ui.theme.EspressoObsidian
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.TerracottaWarn
 import com.example.ui.viewmodel.AppUpdateViewModel
+import com.example.ui.viewmodel.BrewSubTab
 import com.example.ui.viewmodel.BusyAction
 import com.example.ui.viewmodel.DialInViewModel
 import com.example.ui.viewmodel.MainTab
@@ -218,11 +220,12 @@ private fun AuthenticatedApp(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val repository = remember(context) { DialInRepository(context) }
     val localPhotoStore = remember(context) { LocalPhotoStore(context) }
+    val selectionPreferences = remember(context) { SelectionPreferences(context) }
 
     val vm: DialInViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
-            initializer { DialInViewModel(currentUserId, repository, localPhotoStore) }
+            initializer { DialInViewModel(currentUserId, repository, localPhotoStore, selectionPreferences) }
         }
     )
 
@@ -238,6 +241,7 @@ private fun AuthenticatedApp(
     val photoRequests by vm.photoRequestsState.collectAsStateWithLifecycle()
     val localPhotoVersion by vm.localPhotoChangeVersion.collectAsStateWithLifecycle()
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
+    val brewSubTab by vm.brewSubTab.collectAsStateWithLifecycle()
     val activeStationId by vm.activeStationId.collectAsStateWithLifecycle()
     val selectedBeanId by vm.selectedBeanId.collectAsStateWithLifecycle()
     val showWizard by vm.showSetupWizard.collectAsStateWithLifecycle()
@@ -373,6 +377,10 @@ private fun AuthenticatedApp(
                     BackHandler { vm.selectTab(MainTab.LOG) }
                 }
 
+                val showTopStationSelector = selectedTab == MainTab.LOG ||
+                    selectedTab == MainTab.BEANS ||
+                    selectedTab == MainTab.STATIONS
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 700.dp
 
@@ -386,6 +394,7 @@ private fun AuthenticatedApp(
                                 householdName = household.name,
                                 stations = stations,
                                 activeStation = activeStation,
+                                showStationSelector = showTopStationSelector,
                                 onSelectStation = { vm.selectActiveStation(it) },
                                 onManageStations = { vm.selectTab(MainTab.STATIONS) }
                             )
@@ -415,10 +424,16 @@ private fun AuthenticatedApp(
                                                 onRetry = { vm.refreshHouseholdStreams() }
                                             )
                                         }
-                                        else -> QuickLogScreen(
+                                        else -> BrewHubScreen(
+                                            subTab = brewSubTab,
+                                            onSelectSubTab = { vm.selectBrewSubTab(it) },
+                                            currentUserId = currentUserId,
                                             activeStation = activeStation,
                                             beans = beans,
+                                            stations = stations,
+                                            members = members,
                                             selectedBeanId = selectedBeanId,
+                                            logsState = logsState,
                                             brewLogs = brewLogs,
                                             isBusy = isBusy,
                                             lastSavedFeedback = lastSavedFeedback,
@@ -450,6 +465,37 @@ private fun AuthenticatedApp(
                                                 }
                                             },
                                             onDismissFeedback = { vm.dismissLastSavedFeedback() },
+                                            onToggleSweetSpot = { beanId, logId, pin ->
+                                                vm.toggleSweetSpot(context, beanId, logId, pin)
+                                            },
+                                            onUseRecipe = { log -> vm.preloadRecipeForLog(log) },
+                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, grindPhotoId, photoData, notes, rating, text ->
+                                                vm.updateBrewLog(
+                                                    context = context,
+                                                    log = log,
+                                                    method = method,
+                                                    doseG = dose,
+                                                    yieldG = yield,
+                                                    timeSeconds = time,
+                                                    grindSetting = grind,
+                                                    waterTempC = temp,
+                                                    clearWaterTemp = clearTemp,
+                                                    grindPhotoId = grindPhotoId,
+                                                    grindPhotoData = photoData,
+                                                    tastingNotes = notes,
+                                                    rating = rating,
+                                                    notes = text
+                                                )
+                                            },
+                                            onDeleteLog = { log, restore ->
+                                                vm.deleteBrewLog(context, log, restore)
+                                            },
+                                            loadingLogsContent = {
+                                                LoadingCenter(message = stringResource(R.string.loading_history))
+                                            },
+                                            errorLogsContent = {
+                                                ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
+                                            },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
@@ -500,7 +546,6 @@ private fun AuthenticatedApp(
                                             stations = stations,
                                             beans = beans,
                                             activeStationId = activeStation?.id,
-                                            onSelectActive = { vm.selectActiveStation(it) },
                                             onResetMaintenance = { stationId, type ->
                                                 vm.resetMaintenance(context, stationId, type)
                                             },
@@ -527,59 +572,14 @@ private fun AuthenticatedApp(
                                         )
                                     }
 
-                                    MainTab.HISTORY -> when (logsState) {
-                                        is UiState.Loading -> LoadingCenter(message = stringResource(R.string.loading_history))
-                                        is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
-                                        is UiState.Success -> HistoryScreen(
-                                            currentUserId = currentUserId,
-                                            brewLogs = brewLogs,
-                                            beans = beans,
-                                            stations = stations,
-                                            members = members,
-                                            onToggleSweetSpot = { beanId, logId, pin ->
-                                                vm.toggleSweetSpot(context, beanId, logId, pin)
-                                            },
-                                            onUseRecipe = { log -> vm.preloadRecipeForLog(log) },
-                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, grindPhotoId, photoData, notes, rating, text ->
-                                                vm.updateBrewLog(
-                                                    context = context,
-                                                    log = log,
-                                                    method = method,
-                                                    doseG = dose,
-                                                    yieldG = yield,
-                                                    timeSeconds = time,
-                                                    grindSetting = grind,
-                                                    waterTempC = temp,
-                                                    clearWaterTemp = clearTemp,
-                                                    grindPhotoId = grindPhotoId,
-                                                    grindPhotoData = photoData,
-                                                    tastingNotes = notes,
-                                                    rating = rating,
-                                                    notes = text
-                                                )
-                                            },
-                                            onDeleteLog = { log, restore ->
-                                                vm.deleteBrewLog(context, log, restore)
-                                            },
-                                            onShowMessage = { vm.emitMessage(it) }
-                                        )
-                                    }
-
                                     MainTab.HOUSEHOLD -> HouseholdScreen(
                                         currentUserId = currentUserId,
-                                        profile = profile,
                                         household = household,
                                         members = members,
                                         beans = beans,
                                         brewLogs = brewLogs,
                                         isBusy = isBusy,
                                         busyAction = busyAction,
-                                        currentVersionLabel = updateVm.currentVersionLabel,
-                                        configuredRepoSlug = updateVm.configuredRepoSlug,
-                                        isUpdateRepoConfigured = updateVm.isRepoConfigured,
-                                        updateState = updateState,
-                                        onCheckUpdates = { updateVm.checkForUpdates(context, isManual = true) },
-                                        onOpenUpdateDialog = { updateVm.openUpdateDialog() },
                                         onRegenerateCode = { vm.regenerateInviteCode(context) },
                                         onRemoveMember = { vm.removeMember(context, it) },
                                         onBlockMember = { vm.blockMember(context, it) },
@@ -587,6 +587,18 @@ private fun AuthenticatedApp(
                                         onSwitchHousehold = { vm.joinHousehold(context, it) },
                                         onLeaveHousehold = { vm.leaveHousehold(context) },
                                         onDeleteHousehold = { vm.deleteHousehold(context) },
+                                        onShowMessage = { vm.emitMessage(it) }
+                                    )
+
+                                    MainTab.SETTINGS -> SettingsScreen(
+                                        profile = profile,
+                                        isBusy = isBusy,
+                                        currentVersionLabel = updateVm.currentVersionLabel,
+                                        configuredRepoSlug = updateVm.configuredRepoSlug,
+                                        isUpdateRepoConfigured = updateVm.isRepoConfigured,
+                                        updateState = updateState,
+                                        onCheckUpdates = { updateVm.checkForUpdates(context, isManual = true) },
+                                        onOpenUpdateDialog = { updateVm.openUpdateDialog() },
                                         onSignOut = doSignOut,
                                         onShowMessage = { vm.emitMessage(it) }
                                     )
@@ -704,6 +716,7 @@ private fun DialInTopBar(
     householdName: String,
     stations: List<BrewStation>,
     activeStation: BrewStation?,
+    showStationSelector: Boolean,
     onSelectStation: (String) -> Unit,
     onManageStations: () -> Unit
 ) {
@@ -735,83 +748,90 @@ private fun DialInTopBar(
                 )
             }
 
-            Box {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = EspressoSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeStation?.needsMaintenance() == true) TerracottaWarn else EspressoBorder
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            if (stations.isEmpty()) onManageStations()
-                            else menuExpanded = true
-                        }
-                        .testTag("top_station_selector")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (activeStation?.needsMaintenance() == true) Icons.Rounded.Build
-                            else Icons.Rounded.CoffeeMaker,
-                            contentDescription = stringResource(R.string.log_station_selector_label),
-                            tint = if (activeStation?.needsMaintenance() == true) TerracottaWarn else CopperLight,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = activeStation?.name ?: stringResource(R.string.stations_add),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 150.dp)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDropDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    containerColor = EspressoSurface
-                ) {
-                    stations.forEach { st ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        text = st.name,
-                                        color = if (st.id == activeStation?.id) CopperLight else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (st.id == activeStation?.id) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    val statusSuffix = when {
-                                        st.maintenanceThreshold > 0 -> "${st.shotCount}/${st.maintenanceThreshold}"
-                                        st.needsMaintenance() -> stringResource(R.string.stations_maintenance_due)
-                                        else -> stringResource(R.string.stations_maintenance_tracking_off)
-                                    }
-                                    Text(
-                                        text = "${stringResource(st.methodEnum().labelRes)} · $statusSuffix",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (st.needsMaintenance()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            onClick = {
-                                onSelectStation(st.id)
-                                menuExpanded = false
+            if (showStationSelector) {
+                val hasMultipleStations = stations.size > 1
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = EspressoSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (activeStation?.needsMaintenance() == true) TerracottaWarn else EspressoBorder
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (hasMultipleStations) menuExpanded = true
+                                else onManageStations()
                             }
-                        )
+                            .testTag("top_station_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (activeStation?.needsMaintenance() == true) Icons.Rounded.Build
+                                else Icons.Rounded.CoffeeMaker,
+                                contentDescription = stringResource(R.string.log_station_selector_label),
+                                tint = if (activeStation?.needsMaintenance() == true) TerracottaWarn else CopperLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = activeStation?.name ?: stringResource(R.string.stations_add),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 150.dp)
+                            )
+                            if (hasMultipleStations) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasMultipleStations) {
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = EspressoSurface
+                        ) {
+                            stations.forEach { st ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = st.name,
+                                                color = if (st.id == activeStation?.id) CopperLight else MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = if (st.id == activeStation?.id) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                            val statusSuffix = when {
+                                                st.maintenanceThreshold > 0 -> "${st.shotCount}/${st.maintenanceThreshold}"
+                                                st.needsMaintenance() -> stringResource(R.string.stations_maintenance_due)
+                                                else -> stringResource(R.string.stations_maintenance_tracking_off)
+                                            }
+                                            Text(
+                                                text = "${stringResource(st.methodEnum().labelRes)} · $statusSuffix",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (st.needsMaintenance()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        onSelectStation(st.id)
+                                        menuExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -876,14 +896,14 @@ private fun tabLabelRes(tab: MainTab): Int = when (tab) {
     MainTab.LOG -> R.string.nav_log
     MainTab.BEANS -> R.string.nav_beans
     MainTab.STATIONS -> R.string.nav_stations
-    MainTab.HISTORY -> R.string.nav_history
     MainTab.HOUSEHOLD -> R.string.nav_household
+    MainTab.SETTINGS -> R.string.nav_settings
 }
 
 private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
     MainTab.LOG -> if (selected) Icons.Rounded.LocalCafe else Icons.Outlined.LocalCafe
     MainTab.BEANS -> if (selected) Icons.Rounded.Coffee else Icons.Outlined.Coffee
     MainTab.STATIONS -> if (selected) Icons.Rounded.CoffeeMaker else Icons.Outlined.CoffeeMaker
-    MainTab.HISTORY -> if (selected) Icons.Rounded.History else Icons.Outlined.History
     MainTab.HOUSEHOLD -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+    MainTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
 }

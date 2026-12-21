@@ -23,7 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -39,6 +41,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -119,7 +124,8 @@ fun HistoryScreen(
         notes: String
     ) -> Unit,
     onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    showHeader: Boolean = true
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var onlyMine by remember { mutableStateOf(false) }
@@ -165,12 +171,14 @@ fun HistoryScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text(
-                text = stringResource(R.string.history_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+        if (showHeader) {
+            item {
+                Text(
+                    text = stringResource(R.string.history_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         // Search Bar
@@ -273,37 +281,134 @@ fun HistoryScreen(
             }
         }
 
-        // Station & Bean Secondary Filters
+        // Station & Bean Dropdown Filters (scalable when beans/stations grow)
         if (stations.size > 1 || beans.size > 1) {
             item {
+                var stationMenuOpen by remember { mutableStateOf(false) }
+                var beanMenuOpen by remember { mutableStateOf(false) }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (stations.size > 1) {
-                        stations.forEach { st ->
+                        val activeFilterStation = stationMap[stationFilterId]
+                        Box(modifier = Modifier.weight(1f)) {
                             FilterChip(
-                                selected = stationFilterId == st.id,
-                                onClick = { stationFilterId = if (stationFilterId == st.id) null else st.id },
-                                label = { Text(st.name, maxLines = 1) },
+                                selected = stationFilterId != null,
+                                onClick = { stationMenuOpen = true },
+                                label = {
+                                    Text(
+                                        text = activeFilterStation?.name
+                                            ?: stringResource(R.string.history_filter_station_all),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDropDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CopperContainer,
                                     selectedLabelColor = CopperLight
                                 ),
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("history_station_filter_dropdown")
                             )
+                            DropdownMenu(
+                                expanded = stationMenuOpen,
+                                onDismissRequest = { stationMenuOpen = false },
+                                containerColor = EspressoSurface
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.history_filter_station_all)) },
+                                    trailingIcon = if (stationFilterId == null) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = CopperLight, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        stationFilterId = null
+                                        stationMenuOpen = false
+                                    }
+                                )
+                                stations.forEach { st ->
+                                    DropdownMenuItem(
+                                        text = { Text(st.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        trailingIcon = if (stationFilterId == st.id) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = CopperLight, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            stationFilterId = st.id
+                                            stationMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
+
                     if (beans.size > 1) {
-                        beans.forEach { b ->
+                        val activeFilterBean = beanMap[beanFilterId]
+                        Box(modifier = Modifier.weight(1f)) {
                             FilterChip(
-                                selected = beanFilterId == b.id,
-                                onClick = { beanFilterId = if (beanFilterId == b.id) null else b.id },
-                                label = { Text(b.name, maxLines = 1) },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                selected = beanFilterId != null,
+                                onClick = { beanMenuOpen = true },
+                                label = {
+                                    Text(
+                                        text = activeFilterBean?.name
+                                            ?: stringResource(R.string.history_filter_bean_all),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDropDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CopperContainer,
+                                    selectedLabelColor = CopperLight
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("history_bean_filter_dropdown")
                             )
+                            DropdownMenu(
+                                expanded = beanMenuOpen,
+                                onDismissRequest = { beanMenuOpen = false },
+                                containerColor = EspressoSurface
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.history_filter_bean_all)) },
+                                    trailingIcon = if (beanFilterId == null) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = CopperLight, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        beanFilterId = null
+                                        beanMenuOpen = false
+                                    }
+                                )
+                                beans.forEach { b ->
+                                    DropdownMenuItem(
+                                        text = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        trailingIcon = if (beanFilterId == b.id) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = CopperLight, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            beanFilterId = b.id
+                                            beanMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
