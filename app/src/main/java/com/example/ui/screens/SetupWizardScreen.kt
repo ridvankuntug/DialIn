@@ -167,6 +167,7 @@ private fun WizardStationStep(
     var grinderName by remember { mutableStateOf("") }
     var grindUnit by remember { mutableStateOf(GrindUnit.CLICK) }
     var thresholdText by remember { mutableStateOf("50") }
+    var thresholdEdited by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -216,7 +217,12 @@ private fun WizardStationStep(
                     BrewMethod.entries.forEach { item ->
                         FilterChip(
                             selected = method == item,
-                            onClick = { method = item },
+                            onClick = {
+                                method = item
+                                if (!thresholdEdited) {
+                                    thresholdText = if (item == BrewMethod.FILTER) "0" else "50"
+                                }
+                            },
                             label = { Text(stringResource(item.labelRes)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CopperContainer,
@@ -278,8 +284,12 @@ private fun WizardStationStep(
 
                 OutlinedTextField(
                     value = thresholdText,
-                    onValueChange = { thresholdText = it.filter(Char::isDigit).take(4) },
+                    onValueChange = {
+                        thresholdEdited = true
+                        thresholdText = it.filter(Char::isDigit).take(4)
+                    },
                     label = { Text(stringResource(R.string.stations_form_threshold)) },
+                    supportingText = { Text(stringResource(R.string.stations_form_threshold_hint_zero)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -292,13 +302,14 @@ private fun WizardStationStep(
 
         Button(
             onClick = {
+                val defaultThreshold = if (method == BrewMethod.FILTER) 0 else 50
                 onSubmit(
                     name,
                     method,
                     machineName,
                     grinderName,
                     grindUnit,
-                    thresholdText.toIntOrNull()?.coerceIn(1, 1000) ?: 50
+                    thresholdText.toIntOrNull()?.coerceIn(0, 1000) ?: defaultThreshold
                 )
             },
             enabled = !isBusy && name.isNotBlank() && machineName.isNotBlank() && grinderName.isNotBlank(),

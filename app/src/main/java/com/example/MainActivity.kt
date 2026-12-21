@@ -87,6 +87,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
+import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
 import com.example.data.signOutFromApp
@@ -308,6 +309,7 @@ private fun AuthenticatedApp(
                             grinderName = grinder,
                             grindUnit = unit,
                             maintenanceThreshold = threshold,
+                            descalingThreshold = if (method == BrewMethod.FILTER) 0 else 200,
                             fromWizard = true
                         )
                     },
@@ -758,8 +760,13 @@ private fun DialInTopBar(
                                         color = if (st.id == activeStation?.id) CopperLight else MaterialTheme.colorScheme.onSurface,
                                         fontWeight = if (st.id == activeStation?.id) FontWeight.Bold else FontWeight.Normal
                                     )
+                                    val statusSuffix = when {
+                                        st.maintenanceThreshold > 0 -> "${st.shotCount}/${st.maintenanceThreshold}"
+                                        st.needsMaintenance() -> stringResource(R.string.stations_maintenance_due)
+                                        else -> stringResource(R.string.stations_maintenance_tracking_off)
+                                    }
                                     Text(
-                                        text = "${stringResource(st.methodEnum().labelRes)} · ${st.shotCount}/${st.maintenanceThreshold}",
+                                        text = "${stringResource(st.methodEnum().labelRes)} · $statusSuffix",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (st.needsMaintenance()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
                                     )

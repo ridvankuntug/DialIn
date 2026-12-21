@@ -247,6 +247,9 @@
     <string name="maint_type_descaling_short">Kireç %1$d/%2$d</string>
     <string name="maint_type_grinder_short">Değirmen %1$d/%2$d</string>
     <string name="maint_due_banner">Bakım gerekli: %1$s</string>
+    <string name="stations_maintenance_not_required">Bakım gerekmiyor</string>
+    <string name="stations_maintenance_tracking_off">Takip kapalı</string>
+    <string name="stations_form_threshold_hint_zero">0 = Takip dışı (ör. V60, Chemex)</string>
     <string name="maint_notif_channel_name">İstasyon Bakım Uyarıları</string>
     <string name="maint_notif_channel_desc">Grup, kireç çözme ve değirmen temizlik eşikleri dolduğunda bildirim gönderir.</string>
     <string name="maint_notif_title">%1$s · Bakım Zamanı</string>

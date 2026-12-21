@@ -247,6 +247,9 @@
     <string name="maint_type_descaling_short">Descale %1$d/%2$d</string>
     <string name="maint_type_grinder_short">Grinder %1$d/%2$d</string>
     <string name="maint_due_banner">Maintenance due: %1$s</string>
+    <string name="stations_maintenance_not_required">No maintenance needed</string>
+    <string name="stations_maintenance_tracking_off">Tracking off</string>
+    <string name="stations_form_threshold_hint_zero">0 = Tracking off (e.g. V60, Chemex)</string>
     <string name="maint_notif_channel_name">Station Maintenance Alerts</string>
     <string name="maint_notif_channel_desc">Notifies when group, descaling, or grinder cleaning thresholds are reached.</string>
     <string name="maint_notif_title">%1$s · Maintenance Due</string>

@@ -103,11 +103,11 @@ service cloud.firestore {
              data.grinderName is string && data.grinderName.size() >= 1 && data.grinderName.size() <= 80 &&
              data.grindUnit in ['click', 'step', 'number', 'micron'] &&
              data.shotCount is int && data.shotCount >= 0 && data.shotCount <= 100000 &&
-             data.maintenanceThreshold is int && data.maintenanceThreshold >= 1 && data.maintenanceThreshold <= 1000 &&
+             data.maintenanceThreshold is int && data.maintenanceThreshold >= 0 && data.maintenanceThreshold <= 1000 &&
              (!('descalingCount' in data) || (data.descalingCount is int && data.descalingCount >= 0 && data.descalingCount <= 100000)) &&
-             (!('descalingThreshold' in data) || (data.descalingThreshold is int && data.descalingThreshold >= 1 && data.descalingThreshold <= 2000)) &&
+             (!('descalingThreshold' in data) || (data.descalingThreshold is int && data.descalingThreshold >= 0 && data.descalingThreshold <= 2000)) &&
              (!('grinderCleanCount' in data) || (data.grinderCleanCount is int && data.grinderCleanCount >= 0 && data.grinderCleanCount <= 100000)) &&
-             (!('grinderCleanThreshold' in data) || (data.grinderCleanThreshold is int && data.grinderCleanThreshold >= 1 && data.grinderCleanThreshold <= 2000)) &&
+             (!('grinderCleanThreshold' in data) || (data.grinderCleanThreshold is int && data.grinderCleanThreshold >= 0 && data.grinderCleanThreshold <= 2000)) &&
              (!('photoData' in data) || isValidPhotoData(data.photoData)) &&
              (!('lastCleanedAt' in data) || isValidTimestamp(data.lastCleanedAt)) &&
              (!('lastDescaledAt' in data) || isValidTimestamp(data.lastDescaledAt)) &&

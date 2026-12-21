@@ -461,8 +461,9 @@ private fun MaintenanceProgressRow(
     onReset: () -> Unit,
     resetTag: String
 ) {
-    val isDue = count >= threshold
-    val progress = (count.toFloat() / threshold.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val isDisabled = threshold <= 0
+    val isDue = !isDisabled && count >= threshold
+    val progress = if (isDisabled) 0f else (count.toFloat() / threshold.toFloat()).coerceIn(0f, 1f)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -471,7 +472,7 @@ private fun MaintenanceProgressRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isDisabled) 10.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
@@ -493,55 +494,69 @@ private fun MaintenanceProgressRow(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurface
+                        color = when {
+                            isDue -> TerracottaWarn
+                            isDisabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (isDue) {
-                        StatusPill(
-                            text = stringResource(R.string.stations_maintenance_due),
-                            containerColor = TerracottaContainer,
-                            contentColor = TerracottaWarn
-                        )
-                    }
-                    Text(
-                        text = "$count / $threshold",
-                        style = DialInMonoStyle.copy(fontSize = 12.sp),
-                        color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurface
+                if (isDisabled) {
+                    StatusPill(
+                        text = stringResource(R.string.stations_maintenance_not_required),
+                        containerColor = EspressoSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    IconButton(
-                        onClick = onReset,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag(resetTag)
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.stations_maintenance_reset),
-                            tint = if (isDue) TerracottaWarn else CopperLight,
-                            modifier = Modifier.size(18.dp)
+                        if (isDue) {
+                            StatusPill(
+                                text = stringResource(R.string.stations_maintenance_due),
+                                containerColor = TerracottaContainer,
+                                contentColor = TerracottaWarn
+                            )
+                        }
+                        Text(
+                            text = "$count / $threshold",
+                            style = DialInMonoStyle.copy(fontSize = 12.sp),
+                            color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.onSurface
                         )
+                        IconButton(
+                            onClick = onReset,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(resetTag)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.stations_maintenance_reset),
+                                tint = if (isDue) TerracottaWarn else CopperLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp)),
-                color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.primary,
-                trackColor = EspressoSurface
-            )
-            if (lastResetMs != null) {
-                Text(
-                    text = stringResource(R.string.stations_last_cleaned, DialInEngine.formatDateShort(lastResetMs)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (!isDisabled) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = if (isDue) TerracottaWarn else MaterialTheme.colorScheme.primary,
+                    trackColor = EspressoSurface
                 )
+                if (lastResetMs != null) {
+                    Text(
+                        text = stringResource(R.string.stations_last_cleaned, DialInEngine.formatDateShort(lastResetMs)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -568,6 +583,8 @@ private fun StationFormDialog(
     var grinderCleanText by remember(existing) {
         mutableStateOf((existing?.grinderCleanThreshold ?: 100).toString())
     }
+    var thresholdEdited by remember(existing) { mutableStateOf(existing != null) }
+    var descaleEdited by remember(existing) { mutableStateOf(existing != null) }
     var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
 
     AlertDialog(
@@ -605,7 +622,17 @@ private fun StationFormDialog(
                     BrewMethod.entries.forEach { m ->
                         FilterChip(
                             selected = method == m,
-                            onClick = { method = m },
+                            onClick = {
+                                method = m
+                                if (existing == null) {
+                                    if (!thresholdEdited) {
+                                        thresholdText = if (m == BrewMethod.FILTER) "0" else "50"
+                                    }
+                                    if (!descaleEdited) {
+                                        descaleText = if (m == BrewMethod.FILTER) "0" else "200"
+                                    }
+                                }
+                            },
                             label = { Text(stringResource(m.labelRes)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CopperContainer,
@@ -657,7 +684,10 @@ private fun StationFormDialog(
                 )
                 OutlinedTextField(
                     value = thresholdText,
-                    onValueChange = { thresholdText = it.filter(Char::isDigit).take(4) },
+                    onValueChange = {
+                        thresholdEdited = true
+                        thresholdText = it.filter(Char::isDigit).take(4)
+                    },
                     label = { Text(stringResource(R.string.stations_form_threshold)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -666,7 +696,10 @@ private fun StationFormDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = descaleText,
-                        onValueChange = { descaleText = it.filter(Char::isDigit).take(4) },
+                        onValueChange = {
+                            descaleEdited = true
+                            descaleText = it.filter(Char::isDigit).take(4)
+                        },
                         label = { Text(stringResource(R.string.stations_form_descaling_threshold)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -681,20 +714,27 @@ private fun StationFormDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Text(
+                    text = stringResource(R.string.stations_form_threshold_hint_zero),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    val defaultGroup = if (method == BrewMethod.FILTER) 0 else 50
+                    val defaultDescale = if (method == BrewMethod.FILTER) 0 else 200
                     onSave(
                         name,
                         method,
                         machineName,
                         grinderName,
                         grindUnit,
-                        thresholdText.toIntOrNull()?.coerceIn(1, 1000) ?: 50,
-                        descaleText.toIntOrNull()?.coerceIn(1, 2000) ?: 200,
-                        grinderCleanText.toIntOrNull()?.coerceIn(1, 2000) ?: 100,
+                        thresholdText.toIntOrNull()?.coerceIn(0, 1000) ?: defaultGroup,
+                        descaleText.toIntOrNull()?.coerceIn(0, 2000) ?: defaultDescale,
+                        grinderCleanText.toIntOrNull()?.coerceIn(0, 2000) ?: 100,
                         photoData
                     )
                 },

@@ -609,9 +609,9 @@ class DialInRepository(private val db: FirebaseFirestore) {
         return try {
             requireUserId()
             val col = db.collection("households").document(householdId).collection("stations")
-            val threshold = maintenanceThreshold.coerceIn(1, 1000)
-            val safeDescale = descalingThreshold.coerceIn(1, 2000)
-            val safeGrinder = grinderCleanThreshold.coerceIn(1, 2000)
+            val threshold = maintenanceThreshold.coerceIn(0, 1000)
+            val safeDescale = descalingThreshold.coerceIn(0, 2000)
+            val safeGrinder = grinderCleanThreshold.coerceIn(0, 2000)
             val safePhoto = photoData.take(200_000)
             if (existingId.isNullOrBlank()) {
                 val ref = col.document()

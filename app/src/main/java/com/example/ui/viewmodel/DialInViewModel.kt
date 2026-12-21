@@ -720,17 +720,17 @@ class DialInViewModel(
                 val newDescale = station.descalingCount + 1
                 val newGrinder = station.grinderCleanCount + 1
                 val dueLabels = mutableListOf<String>()
-                if (newShots >= station.maintenanceThreshold) {
+                if (station.maintenanceThreshold > 0 && newShots >= station.maintenanceThreshold) {
                     dueLabels += context.getString(R.string.maint_type_group_short, newShots, station.maintenanceThreshold)
                 }
-                if (newDescale >= station.descalingThreshold) {
+                if (station.descalingThreshold > 0 && newDescale >= station.descalingThreshold) {
                     dueLabels += context.getString(R.string.maint_type_descaling_short, newDescale, station.descalingThreshold)
                 }
-                if (newGrinder >= station.grinderCleanThreshold) {
+                if (station.grinderCleanThreshold > 0 && newGrinder >= station.grinderCleanThreshold) {
                     dueLabels += context.getString(R.string.maint_type_grinder_short, newGrinder, station.grinderCleanThreshold)
                 }
                 val dueSummary = dueLabels.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-                val maintenanceDue = if (newShots >= station.maintenanceThreshold) newShots else null
+                val maintenanceDue = if (station.maintenanceThreshold > 0 && newShots >= station.maintenanceThreshold) newShots else null
 
                 if (dueSummary != null) {
                     MaintenanceNotificationHelper.showMaintenanceDueNotification(

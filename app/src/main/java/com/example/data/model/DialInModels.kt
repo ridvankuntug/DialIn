@@ -206,9 +206,9 @@ data class BrewStation(
 ) {
     fun methodEnum(): BrewMethod = BrewMethod.fromWire(method)
     fun grindUnitEnum(): GrindUnit = GrindUnit.fromWire(grindUnit)
-    fun needsGroupClean(): Boolean = shotCount >= maintenanceThreshold
-    fun needsDescaling(): Boolean = descalingCount >= descalingThreshold
-    fun needsGrinderClean(): Boolean = grinderCleanCount >= grinderCleanThreshold
+    fun needsGroupClean(): Boolean = maintenanceThreshold > 0 && shotCount >= maintenanceThreshold
+    fun needsDescaling(): Boolean = descalingThreshold > 0 && descalingCount >= descalingThreshold
+    fun needsGrinderClean(): Boolean = grinderCleanThreshold > 0 && grinderCleanCount >= grinderCleanThreshold
     fun needsMaintenance(): Boolean = needsGroupClean() || needsDescaling() || needsGrinderClean()
 }
 

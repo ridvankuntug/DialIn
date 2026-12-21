@@ -3,8 +3,10 @@ package com.example
 import com.example.data.HouseholdStatsCalculator
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
+import com.example.data.model.BrewStation
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -82,5 +84,29 @@ class DialInExtrasUnitTest {
 
         assertEquals(0, HouseholdStatsCalculator.estimateDaysLeftForBean(emptyBean, emptyList(), now))
         assertNull(HouseholdStatsCalculator.estimateDaysLeftForBean(freshBean, emptyList(), now))
+    }
+
+    @Test
+    fun brewStation_zeroThresholdDisablesMaintenanceAlert() {
+        val v60AllOff = BrewStation(
+            id = "s1",
+            name = "V60",
+            shotCount = 500,
+            maintenanceThreshold = 0,
+            descalingCount = 500,
+            descalingThreshold = 0,
+            grinderCleanCount = 500,
+            grinderCleanThreshold = 0
+        )
+        assertFalse(v60AllOff.needsGroupClean())
+        assertFalse(v60AllOff.needsDescaling())
+        assertFalse(v60AllOff.needsGrinderClean())
+        assertFalse(v60AllOff.needsMaintenance())
+
+        val v60GrinderOnly = v60AllOff.copy(grinderCleanCount = 100, grinderCleanThreshold = 100)
+        assertFalse(v60GrinderOnly.needsGroupClean())
+        assertFalse(v60GrinderOnly.needsDescaling())
+        assertTrue(v60GrinderOnly.needsGrinderClean())
+        assertTrue(v60GrinderOnly.needsMaintenance())
     }
 }
