@@ -581,6 +581,7 @@ private fun AuthenticatedApp(
                                         onCheckUpdates = { updateVm.checkForUpdates(context, isManual = true) },
                                         onOpenUpdateDialog = { updateVm.openUpdateDialog() },
                                         onRegenerateCode = { vm.regenerateInviteCode(context) },
+                                        onRemoveMember = { vm.removeMember(context, it) },
                                         onBlockMember = { vm.blockMember(context, it) },
                                         onUnblockMember = { vm.unblockMember(context, it) },
                                         onSwitchHousehold = { vm.joinHousehold(context, it) },

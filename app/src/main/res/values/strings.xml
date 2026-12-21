@@ -297,9 +297,13 @@
     <string name="household_code_regenerated">Yeni davet kodu üretildi</string>
     <string name="household_members_title">Ev Üyeleri (%1$d)</string>
     <string name="household_admin_badge">Yönetici</string>
+    <string name="household_remove_member">Çıkar</string>
+    <string name="household_remove_only">Sadece Evden Çıkar</string>
     <string name="household_block_member">Çıkar ve Engelle</string>
-    <string name="household_block_confirm_title">Üyeyi Çıkar ve Engelle</string>
-    <string name="household_block_confirm_desc">%1$s evden çıkarılacak ve bu eve tekrar katılması engellenecek.</string>
+    <string name="household_member_action_title">Üyeyi Evden Çıkar</string>
+    <string name="household_member_action_desc">%1$s için işlem seçin. Engellemeden çıkarırsanız davet kodu ile eve tekrar katılabilir.</string>
+    <string name="household_remove_member_success">Üye evden çıkarıldı. Davet kodu ile tekrar katılabilir.</string>
+    <string name="household_block_member_success">Üye evden çıkarıldı ve engellendi.</string>
     <string name="household_blocked_title">Engellenenler (%1$d)</string>
     <string name="household_unblock">Engeli Kaldır</string>
     <string name="household_switch_title">Başka Eve Katıl</string>

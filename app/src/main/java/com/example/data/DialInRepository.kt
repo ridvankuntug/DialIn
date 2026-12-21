@@ -448,7 +448,11 @@ class DialInRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun blockMember(household: Household, targetUid: String): Result<Unit> {
+    suspend fun removeMember(
+        household: Household,
+        targetUid: String,
+        alsoBlock: Boolean = false
+    ): Result<Unit> {
         val path = "households/${household.id}"
         return try {
             val uid = requireUserId()
@@ -458,15 +462,15 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 .whereEqualTo("uid", targetUid)
                 .get()
                 .await()
-            val batch = db.batch()
-            batch.update(
-                houseRef,
-                mapOf(
-                    "memberIds" to FieldValue.arrayRemove(targetUid),
-                    "blockedIds" to FieldValue.arrayUnion(targetUid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val houseUpdate = mutableMapOf<String, Any>(
+                "memberIds" to FieldValue.arrayRemove(targetUid),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (alsoBlock) {
+                houseUpdate["blockedIds"] = FieldValue.arrayUnion(targetUid)
+            }
+            val batch = db.batch()
+            batch.update(houseRef, houseUpdate)
             batch.delete(houseRef.collection("members").document(targetUid))
             targetDevicesSnap.documents.forEach { batch.delete(it.reference) }
             batch.commit().await()
@@ -478,6 +482,9 @@ class DialInRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun blockMember(household: Household, targetUid: String): Result<Unit> =
+        removeMember(household = household, targetUid = targetUid, alsoBlock = true)
 
     suspend fun unblockMember(household: Household, targetUid: String): Result<Unit> {
         val path = "households/${household.id}"

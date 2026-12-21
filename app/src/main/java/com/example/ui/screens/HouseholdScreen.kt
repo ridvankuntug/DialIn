@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -101,6 +102,7 @@ fun HouseholdScreen(
     onCheckUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onRegenerateCode: () -> Unit,
+    onRemoveMember: (String) -> Unit,
     onBlockMember: (String) -> Unit,
     onUnblockMember: (String) -> Unit,
     onSwitchHousehold: (String) -> Unit,
@@ -114,7 +116,7 @@ fun HouseholdScreen(
     val deepLink = InviteLinkHelper.buildShareUrl(household.inviteCode)
 
     var showRotateConfirm by remember { mutableStateOf(false) }
-    var blockingMember by remember { mutableStateOf<HouseholdMember?>(null) }
+    var removingMember by remember { mutableStateOf<HouseholdMember?>(null) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var switchCodeInput by remember { mutableStateOf("") }
@@ -368,13 +370,16 @@ fun HouseholdScreen(
                     }
                     if (isAdmin && !isOwnerRow) {
                         TextButton(
-                            onClick = { blockingMember = member },
+                            onClick = { removingMember = member },
+                            enabled = !isBusy,
                             colors = ButtonDefaults.textButtonColors(contentColor = TerracottaWarn),
-                            modifier = Modifier.testTag("block_member_${member.uid}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("remove_member_${member.uid}")
                         ) {
-                            Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.PersonRemove, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.household_block_member), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.household_remove_member), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -643,23 +648,60 @@ fun HouseholdScreen(
         )
     }
 
-    blockingMember?.let { member ->
+    removingMember?.let { member ->
         AlertDialog(
-            onDismissRequest = { blockingMember = null },
+            onDismissRequest = { removingMember = null },
             containerColor = EspressoSurface,
-            title = { Text(stringResource(R.string.household_block_confirm_title)) },
-            text = { Text(stringResource(R.string.household_block_confirm_desc, member.displayName)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onBlockMember(member.uid)
-                        blockingMember = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn)
-                ) { Text(stringResource(R.string.household_block_member)) }
+            title = { Text(stringResource(R.string.household_member_action_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(
+                        text = stringResource(R.string.household_member_action_desc, member.displayName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onRemoveMember(member.uid)
+                                removingMember = null
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("confirm_remove_only_${member.uid}"),
+                            border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CopperLight)
+                        ) {
+                            Icon(Icons.Rounded.PersonRemove, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.household_remove_only))
+                        }
+                        Button(
+                            onClick = {
+                                onBlockMember(member.uid)
+                                removingMember = null
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("confirm_remove_and_block_${member.uid}"),
+                            colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn)
+                        ) {
+                            Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.household_block_member))
+                        }
+                    }
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { blockingMember = null }) {
+            confirmButton = {
+                TextButton(
+                    onClick = { removingMember = null },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_remove_member")
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

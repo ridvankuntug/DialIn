@@ -297,9 +297,13 @@
     <string name="household_code_regenerated">New invite code generated</string>
     <string name="household_members_title">Members (%1$d)</string>
     <string name="household_admin_badge">Admin</string>
+    <string name="household_remove_member">Remove</string>
+    <string name="household_remove_only">Remove Without Blocking</string>
     <string name="household_block_member">Remove &amp; Block</string>
-    <string name="household_block_confirm_title">Remove &amp; Block Member</string>
-    <string name="household_block_confirm_desc">%1$s will be removed and blocked from rejoining this home.</string>
+    <string name="household_member_action_title">Remove Member</string>
+    <string name="household_member_action_desc">Choose an action for %1$s. If removed without blocking, they can rejoin later using an invite code.</string>
+    <string name="household_remove_member_success">Member removed. They can rejoin later with an invite code.</string>
+    <string name="household_block_member_success">Member removed and blocked.</string>
     <string name="household_blocked_title">Blocked (%1$d)</string>
     <string name="household_unblock">Unblock</string>
     <string name="household_switch_title">Join Another Home</string>

@@ -157,6 +157,33 @@ test("Member can join via valid invite code, cannot join once blocked", async ()
   );
   await assertSucceeds(joinBatch.commit());
 
+  // Owner removes member WITHOUT blocking (member can rejoin later)
+  const removeOnlyBatch = ownerDb.batch();
+  removeOnlyBatch.update(ownerDb.collection("households").doc(HOUSE_ID), {
+    memberIds: [OWNER_UID],
+    updatedAt: pastTs(750),
+  });
+  removeOnlyBatch.delete(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("members").doc(MEMBER_UID)
+  );
+  await assertSucceeds(removeOnlyBatch.commit());
+
+  // Removed (non-blocked) member CAN rejoin atomically
+  const rejoinBatch = memberDb.batch();
+  rejoinBatch.update(memberDb.collection("households").doc(HOUSE_ID), {
+    memberIds: [OWNER_UID, MEMBER_UID],
+    updatedAt: pastTs(600),
+  });
+  rejoinBatch.set(
+    memberDb.collection("households").doc(HOUSE_ID).collection("members").doc(MEMBER_UID),
+    {
+      uid: MEMBER_UID,
+      displayName: "Barista B",
+      joinedAt: pastTs(600),
+    }
+  );
+  await assertSucceeds(rejoinBatch.commit());
+
   // Owner removes & blocks member
   const blockBatch = ownerDb.batch();
   blockBatch.update(ownerDb.collection("households").doc(HOUSE_ID), {

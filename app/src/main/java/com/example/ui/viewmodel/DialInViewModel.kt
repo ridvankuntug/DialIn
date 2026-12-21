@@ -538,13 +538,31 @@ class DialInViewModel(
         }
     }
 
+    fun removeMember(context: Context, targetUid: String) {
+        val house = (householdState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.removeMember(house, targetUid, alsoBlock = false)
+            _isBusy.value = false
+            res.onSuccess {
+                emitMessage(context.getString(R.string.household_remove_member_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
     fun blockMember(context: Context, targetUid: String) {
         val house = (householdState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.blockMember(house, targetUid)
             _isBusy.value = false
-            res.onFailure { emitMessage(context.getString(R.string.error_generic)) }
+            res.onSuccess {
+                emitMessage(context.getString(R.string.household_block_member_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
         }
     }
 
