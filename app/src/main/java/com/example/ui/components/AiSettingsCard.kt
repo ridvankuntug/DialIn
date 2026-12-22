@@ -246,94 +246,105 @@ fun AiSettingsCard(
                     .testTag("ai_api_key_input")
             )
 
-            // Model field + Fetch Models button + Dropdown
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedTextField(
-                        value = modelInput,
-                        onValueChange = { modelInput = it.trim().take(120) },
-                        label = { Text(stringResource(R.string.ai_model_label)) },
-                        placeholder = { Text(stringResource(R.string.ai_model_hint)) },
-                        singleLine = true,
-                        trailingIcon = if (fetchedModels.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { modelMenuExpanded = true }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDropDown,
-                                        contentDescription = stringResource(R.string.ai_model_label),
-                                        tint = CopperLight
-                                    )
-                                }
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_model_input")
-                    )
-
-                    DropdownMenu(
-                        expanded = modelMenuExpanded && fetchedModels.isNotEmpty(),
-                        onDismissRequest = { modelMenuExpanded = false },
-                        containerColor = EspressoSurface,
-                        modifier = Modifier.widthIn(min = 260.dp, max = 380.dp)
-                    ) {
-                        fetchedModels.forEach { option ->
-                            val isSelected = modelInput.equals(option.id, ignoreCase = true)
-                            DropdownMenuItem(
-                                text = {
-                                    ModelOptionRow(
-                                        option = option,
-                                        isSelected = isSelected
-                                    )
-                                },
-                                onClick = {
-                                    modelInput = option.id
-                                    modelMenuExpanded = false
-                                }
-                            )
+            // Fetch Models button on its own row above the Model field
+            val canFetchModels = !state.isFetchingModels && !state.isTestingConnection && apiKeyInput.isNotBlank()
+            OutlinedButton(
+                onClick = {
+                    onFetchModels(activeProvider, apiKeyInput, modelInput, baseUrlInput) { picked ->
+                        modelInput = picked
+                        if (fallbackModelInput.equals(picked, ignoreCase = true)) {
+                            fallbackModelInput = ""
                         }
                     }
+                },
+                enabled = canFetchModels,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (canFetchModels) CopperLight.copy(alpha = 0.5f) else EspressoBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_fetch_models_button")
+            ) {
+                if (state.isFetchingModels) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = CopperLight
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.ai_fetching_models),
+                        color = CopperLight,
+                        maxLines = 1
+                    )
+                } else {
+                    val fetchContentColor = if (canFetchModels) {
+                        CopperLight
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = fetchContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.ai_fetch_models_action),
+                        color = fetchContentColor,
+                        maxLines = 1
+                    )
                 }
+            }
 
-                OutlinedButton(
-                    onClick = {
-                        onFetchModels(activeProvider, apiKeyInput, modelInput, baseUrlInput) { picked ->
-                            modelInput = picked
-                            if (fallbackModelInput.equals(picked, ignoreCase = true)) {
-                                fallbackModelInput = ""
+            // Full-width Model field + Dropdown
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it.trim().take(120) },
+                    label = { Text(stringResource(R.string.ai_model_label)) },
+                    placeholder = { Text(stringResource(R.string.ai_model_hint)) },
+                    singleLine = true,
+                    trailingIcon = if (fetchedModels.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { modelMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = stringResource(R.string.ai_model_label),
+                                    tint = CopperLight
+                                )
                             }
                         }
-                    },
-                    enabled = !state.isFetchingModels && !state.isTestingConnection && apiKeyInput.isNotBlank(),
+                    } else null,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.5f)),
                     modifier = Modifier
-                        .heightIn(min = 52.dp)
-                        .testTag("ai_fetch_models_button")
+                        .fillMaxWidth()
+                        .testTag("ai_model_input")
+                )
+
+                DropdownMenu(
+                    expanded = modelMenuExpanded && fetchedModels.isNotEmpty(),
+                    onDismissRequest = { modelMenuExpanded = false },
+                    containerColor = EspressoSurface,
+                    modifier = Modifier.widthIn(min = 260.dp, max = 380.dp)
                 ) {
-                    if (state.isFetchingModels) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = CopperLight
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            tint = CopperLight,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.ai_fetch_models_action),
-                            color = CopperLight,
-                            maxLines = 1
+                    fetchedModels.forEach { option ->
+                        val isSelected = modelInput.equals(option.id, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
+                                ModelOptionRow(
+                                    option = option,
+                                    isSelected = isSelected
+                                )
+                            },
+                            onClick = {
+                                modelInput = option.id
+                                modelMenuExpanded = false
+                            }
                         )
                     }
                 }
