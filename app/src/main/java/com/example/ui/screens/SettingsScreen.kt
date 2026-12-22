@@ -47,8 +47,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AiProvider
 import com.example.data.MaintenanceNotificationHelper
 import com.example.data.model.UserProfile
+import com.example.ui.components.AiSettingsCard
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.MemberAvatar
 import com.example.ui.theme.CopperLight
@@ -56,12 +58,18 @@ import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaWarn
+import com.example.ui.viewmodel.ByokSettingsUiState
 import com.example.update.AppUpdateState
 
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
     isBusy: Boolean,
+    aiSettingsState: ByokSettingsUiState,
+    onSelectAiProvider: (AiProvider) -> Unit,
+    onFetchAiModels: (AiProvider, String, String, String, (String) -> Unit) -> Unit,
+    onSaveAndTestAi: (AiProvider, String, String, String) -> Unit,
+    onClearAiProvider: (AiProvider) -> Unit,
     currentVersionLabel: String,
     configuredRepoSlug: String,
     isUpdateRepoConfigured: Boolean,
@@ -266,6 +274,17 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // Multi-provider BYOK AI Settings
+        item {
+            AiSettingsCard(
+                state = aiSettingsState,
+                onSelectProvider = onSelectAiProvider,
+                onFetchModels = onFetchAiModels,
+                onSaveAndTest = onSaveAndTestAi,
+                onClearProvider = onClearAiProvider
+            )
         }
 
         // In-App Update Card (GitHub Releases)

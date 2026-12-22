@@ -86,6 +86,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.ByokKeyStore
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
 import com.example.data.LocalPhotoStore
@@ -113,6 +114,7 @@ import com.example.ui.theme.EspressoObsidian
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.TerracottaWarn
 import com.example.ui.viewmodel.AppUpdateViewModel
+import com.example.ui.viewmodel.ByokAiViewModel
 import com.example.ui.viewmodel.BrewSubTab
 import com.example.ui.viewmodel.BusyAction
 import com.example.ui.viewmodel.DialInViewModel
@@ -221,11 +223,18 @@ private fun AuthenticatedApp(
     val repository = remember(context) { DialInRepository(context) }
     val localPhotoStore = remember(context) { LocalPhotoStore(context) }
     val selectionPreferences = remember(context) { SelectionPreferences(context) }
+    val byokKeyStore = remember(context) { ByokKeyStore(context) }
 
     val vm: DialInViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
             initializer { DialInViewModel(currentUserId, repository, localPhotoStore, selectionPreferences) }
+        }
+    )
+    val aiVm: ByokAiViewModel = viewModel(
+        key = "byok_$currentUserId",
+        factory = viewModelFactory {
+            initializer { ByokAiViewModel(byokKeyStore, localPhotoStore) }
         }
     )
 
@@ -253,6 +262,11 @@ private fun AuthenticatedApp(
     val pendingCreation by vm.pendingCreation.collectAsStateWithLifecycle()
     val lastSavedFeedback by vm.lastSavedFeedback.collectAsStateWithLifecycle()
     val preloadedRecipe by vm.preloadedRecipe.collectAsStateWithLifecycle()
+    val aiSettingsState by aiVm.settingsState.collectAsStateWithLifecycle()
+    val isScanningLabel by aiVm.isScanningLabel.collectAsStateWithLifecycle()
+    val isParsingBrewText by aiVm.isParsingBrewText.collectAsStateWithLifecycle()
+    val isSuggestingStarter by aiVm.isSuggestingStarter.collectAsStateWithLifecycle()
+    val aiCoachState by aiVm.coachState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -496,6 +510,21 @@ private fun AuthenticatedApp(
                                             errorLogsContent = {
                                                 ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
                                             },
+                                            isAiConfigured = aiSettingsState.isConfigured,
+                                            isParsingBrewText = isParsingBrewText,
+                                            isSuggestingStarter = isSuggestingStarter,
+                                            coachState = aiCoachState,
+                                            onParseBrewText = { rawText, st, beanList, onRes, onErr ->
+                                                aiVm.parseBrewText(context, rawText, st, beanList, onRes, onErr)
+                                            },
+                                            onSuggestStarterRecipe = { bn, st, onRes, onErr ->
+                                                aiVm.suggestStarterRecipe(context, bn, st, onRes, onErr)
+                                            },
+                                            onAskAiCoach = { bn, st ->
+                                                val bnLogs = brewLogs.filter { it.beanId == bn.id }
+                                                aiVm.askBrewCoach(context, bn, st, bnLogs)
+                                            },
+                                            onClearCoach = { aiVm.clearCoachState() },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
@@ -535,6 +564,17 @@ private fun AuthenticatedApp(
                                             onUnpinSweetSpot = { log ->
                                                 vm.toggleSweetSpot(context, log.beanId, log.id, false)
                                             },
+                                            isAiConfigured = aiSettingsState.isConfigured,
+                                            isScanningLabel = isScanningLabel,
+                                            onScanBeanLabel = { pid, pdata, onRes, onErr ->
+                                                aiVm.scanBeanLabel(context, pid, pdata, onRes, onErr)
+                                            },
+                                            coachState = aiCoachState,
+                                            onAskAiCoach = { bn, st ->
+                                                val bnLogs = brewLogs.filter { it.beanId == bn.id }
+                                                aiVm.askBrewCoach(context, bn, st, bnLogs)
+                                            },
+                                            onClearCoach = { aiVm.clearCoachState() },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
@@ -593,6 +633,15 @@ private fun AuthenticatedApp(
                                     MainTab.SETTINGS -> SettingsScreen(
                                         profile = profile,
                                         isBusy = isBusy,
+                                        aiSettingsState = aiSettingsState,
+                                        onSelectAiProvider = { aiVm.selectProvider(it) },
+                                        onFetchAiModels = { prov, key, modelId, baseUrl, onPicked ->
+                                            aiVm.fetchModels(context, prov, key, modelId, baseUrl, onPicked)
+                                        },
+                                        onSaveAndTestAi = { prov, key, modelId, baseUrl ->
+                                            aiVm.saveAndTestConfig(context, prov, key, modelId, baseUrl)
+                                        },
+                                        onClearAiProvider = { aiVm.clearProviderConfig(context, it) },
                                         currentVersionLabel = updateVm.currentVersionLabel,
                                         configuredRepoSlug = updateVm.configuredRepoSlug,
                                         isUpdateRepoConfigured = updateVm.isRepoConfigured,

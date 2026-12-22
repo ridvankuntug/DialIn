@@ -77,8 +77,10 @@ import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.GoldSweetSpot
 import com.example.ui.theme.SageContainer
+import com.example.ui.components.AiCoachPanel
 import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaWarn
+import com.example.ui.viewmodel.AiCoachUiState
 
 private enum class ChartMetric { TIME, GRIND, RATING }
 
@@ -88,6 +90,11 @@ fun BeanDetailSheet(
     bean: Bean,
     logs: List<BrewLog>,
     stations: List<BrewStation> = emptyList(),
+    activeStation: BrewStation? = null,
+    isAiConfigured: Boolean = false,
+    coachState: AiCoachUiState = AiCoachUiState.Idle,
+    onAskAiCoach: (BrewStation?) -> Unit = {},
+    onClearCoach: () -> Unit = {},
     onDismiss: () -> Unit,
     onRestock: () -> Unit,
     onEdit: () -> Unit,
@@ -98,6 +105,9 @@ fun BeanDetailSheet(
     val beanLogs = remember(logs, bean.id) {
         logs.filter { it.beanId == bean.id }
             .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+    }
+    val preferredCoachStation = remember(bean, stations, activeStation) {
+        stations.firstOrNull { it.id == bean.stationId } ?: activeStation ?: stations.firstOrNull()
     }
     val sweetSpot = remember(beanLogs) { beanLogs.lastOrNull { it.isPinnedSweetSpot } }
     val resting = remember(bean) { DialInEngine.calculateRestingStatus(bean) }
@@ -366,6 +376,14 @@ fun BeanDetailSheet(
                     }
                 }
             }
+
+            AiCoachPanel(
+                isAiConfigured = isAiConfigured,
+                coachState = coachState,
+                onAskCoach = { onAskAiCoach(preferredCoachStation) },
+                onDismiss = onClearCoach,
+                buttonTestTag = "bean_detail_ai_coach_button"
+            )
 
             // Dial-In & Taste Shift Chart
             Surface(

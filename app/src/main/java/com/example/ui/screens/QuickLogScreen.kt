@@ -66,12 +66,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ai.AiUsageResult
+import com.example.ai.ParsedBrewInput
+import com.example.ai.StarterRecipeSuggestion
 import com.example.data.DialInEngine
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.PerkUpFlavorCatalog
+import com.example.ui.components.AiCoachPanel
 import com.example.ui.components.DialInFeedbackCard
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.NumericStepperCard
@@ -94,6 +98,7 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaContainer
 import com.example.ui.theme.TerracottaWarn
+import com.example.ui.viewmodel.AiCoachUiState
 import com.example.ui.viewmodel.LastSavedFeedback
 import com.example.ui.viewmodel.PreloadedBrewRecipe
 import kotlin.math.max
@@ -127,6 +132,25 @@ fun QuickLogScreen(
     ) -> Unit,
     onPinFeedbackSweetSpot: () -> Unit,
     onDismissFeedback: () -> Unit,
+    isAiConfigured: Boolean = false,
+    isParsingBrewText: Boolean = false,
+    isSuggestingStarter: Boolean = false,
+    coachState: AiCoachUiState = AiCoachUiState.Idle,
+    onParseBrewText: (
+        rawText: String,
+        station: BrewStation,
+        beans: List<Bean>,
+        onResult: (AiUsageResult<ParsedBrewInput>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onSuggestStarterRecipe: (
+        bean: Bean,
+        station: BrewStation,
+        onResult: (AiUsageResult<StarterRecipeSuggestion>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onAskAiCoach: (bean: Bean, station: BrewStation) -> Unit = { _, _ -> },
+    onClearCoach: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -210,6 +234,10 @@ fun QuickLogScreen(
     var actualNotes by remember { mutableStateOf(setOf<String>()) }
     var rating by remember { mutableIntStateOf(4) }
     var notesText by remember { mutableStateOf("") }
+    var showTextParser by remember { mutableStateOf(false) }
+    var freeTextInput by remember { mutableStateOf("") }
+    var textParseError by remember { mutableStateOf<String?>(null) }
+    var starterSuggestionBanner by remember { mutableStateOf<AiUsageResult<StarterRecipeSuggestion>?>(null) }
 
     LaunchedEffect(preloadedRecipe?.nonce) {
         val recipe = preloadedRecipe ?: return@LaunchedEffect
@@ -268,6 +296,16 @@ fun QuickLogScreen(
             onPinSweetSpot = onPinFeedbackSweetSpot,
             onDismiss = onDismissFeedback
         )
+
+        if (isAiConfigured && (lastSavedFeedback != null || coachState !is AiCoachUiState.Idle || beanLogs.isNotEmpty())) {
+            AiCoachPanel(
+                isAiConfigured = isAiConfigured,
+                coachState = coachState,
+                onAskCoach = { onAskAiCoach(selectedBean, activeStation) },
+                onDismiss = onClearCoach,
+                buttonTestTag = "quick_log_ai_coach_button"
+            )
+        }
 
         // Multi-maintenance warning if any station threshold is reached
         if (activeStation.needsMaintenance()) {
@@ -440,7 +478,142 @@ fun QuickLogScreen(
             }
         }
 
-        // Quick Fill Actions: Sweet Spot & Duplicate Last Brew
+        if (isAiConfigured) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = EspressoSurface,
+                border = BorderStroke(1.dp, CopperLight.copy(alpha = if (showTextParser) 0.55f else 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                showTextParser = !showTextParser
+                                textParseError = null
+                            }
+                            .padding(horizontal = 4.dp)
+                            .testTag("ai_brew_text_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = CopperLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.ai_brew_text_toggle),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CopperLight
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            tint = CopperLight
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showTextParser) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = freeTextInput,
+                                onValueChange = { freeTextInput = it.take(700) },
+                                placeholder = { Text(stringResource(R.string.ai_brew_text_hint)) },
+                                minLines = 2,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_brew_text_input")
+                            )
+                            textParseError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TerracottaWarn
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    textParseError = null
+                                    onParseBrewText(
+                                        freeTextInput,
+                                        activeStation,
+                                        orderedBeans,
+                                        { usage ->
+                                            val p = usage.data
+                                            p.beanId?.let { onSelectBean(it) }
+                                            p.doseG?.let { doseG = it }
+                                            p.yieldG?.let { yieldG = it }
+                                            p.timeSeconds?.let { timeSeconds = it }
+                                            p.grindSetting?.let { grindSetting = it }
+                                            p.waterTempC?.let {
+                                                useTemp = true
+                                                waterTempC = it
+                                            }
+                                            if (p.tastingNotes.isNotEmpty()) {
+                                                actualNotes = p.tastingNotes
+                                                    .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
+                                                    .toSet()
+                                            }
+                                            p.rating?.let { rating = it }
+                                            p.notes?.let { notesText = it }
+                                            ratioLocked = false
+                                            showTextParser = false
+                                            freeTextInput = ""
+                                            onShowMessage(
+                                                context.getString(
+                                                    R.string.ai_brew_text_filled,
+                                                    p.filledFieldsCount(),
+                                                    usage.displayModelLabel()
+                                                )
+                                            )
+                                        },
+                                        { err -> textParseError = err }
+                                    )
+                                },
+                                enabled = !isParsingBrewText && freeTextInput.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ai_brew_text_apply_button")
+                            ) {
+                                if (isParsingBrewText) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.ai_brew_text_parsing))
+                                } else {
+                                    Text(stringResource(R.string.ai_brew_text_apply))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Fill Actions: Sweet Spot, Duplicate Last Brew & AI Starter Recipe
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -520,6 +693,98 @@ fun QuickLogScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        if (isAiConfigured) {
+            OutlinedButton(
+                onClick = {
+                    starterSuggestionBanner = null
+                    onSuggestStarterRecipe(
+                        selectedBean,
+                        activeStation,
+                        { usage ->
+                            val s = usage.data
+                            doseG = s.doseG
+                            yieldG = s.yieldG
+                            timeSeconds = s.timeSeconds
+                            s.waterTempC?.let {
+                                useTemp = true
+                                waterTempC = it
+                            }
+                            ratioLocked = false
+                            starterSuggestionBanner = usage
+                            onShowMessage(
+                                context.getString(
+                                    R.string.ai_starter_applied,
+                                    usage.displayModelLabel()
+                                )
+                            )
+                        },
+                        onShowMessage
+                    )
+                },
+                enabled = !isSuggestingStarter,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_starter_recipe_button")
+            ) {
+                if (isSuggestingStarter) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = CopperLight
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.ai_starter_loading), color = CopperLight)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = CopperLight,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.ai_starter_button), color = CopperLight)
+                }
+            }
+
+            starterSuggestionBanner?.let { usage ->
+                val s = usage.data
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CopperContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (s.grindHint.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.ai_starter_grind_hint, s.grindHint),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = CopperLight
+                            )
+                        }
+                        if (s.rationale.isNotBlank()) {
+                            Text(
+                                text = s.rationale,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.ai_coach_model_badge, usage.displayModelLabel()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 

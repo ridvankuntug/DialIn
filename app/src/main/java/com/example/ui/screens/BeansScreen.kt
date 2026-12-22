@@ -28,12 +28,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -54,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -62,6 +65,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ai.AiUsageResult
+import com.example.ai.ScannedBeanLabel
+import com.example.ui.viewmodel.AiCoachUiState
 import com.example.data.DialInEngine
 import com.example.data.HouseholdStatsCalculator
 import com.example.data.model.Bean
@@ -116,6 +122,17 @@ fun BeansScreen(
     ) -> Unit,
     onRestockBean: (beanId: String, addedG: Double, newRoastDate: String) -> Unit,
     onUnpinSweetSpot: (BrewLog) -> Unit,
+    isAiConfigured: Boolean = false,
+    isScanningLabel: Boolean = false,
+    onScanBeanLabel: (
+        photoId: String,
+        photoData: String,
+        onResult: (AiUsageResult<ScannedBeanLabel>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    coachState: AiCoachUiState = AiCoachUiState.Idle,
+    onAskAiCoach: (Bean, BrewStation?) -> Unit = { _, _ -> },
+    onClearCoach: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     var methodFilter by remember { mutableStateOf<BrewMethod?>(null) }
@@ -301,7 +318,15 @@ fun BeansScreen(
             bean = fresh,
             logs = brewLogs,
             stations = stations,
-            onDismiss = { detailBean = null },
+            activeStation = activeStation,
+            isAiConfigured = isAiConfigured,
+            coachState = coachState,
+            onAskAiCoach = { st -> onAskAiCoach(fresh, st) },
+            onClearCoach = onClearCoach,
+            onDismiss = {
+                onClearCoach()
+                detailBean = null
+            },
             onRestock = { restockingBean = fresh },
             onEdit = { editingBean = fresh },
             onUnpinSweetSpot = onUnpinSweetSpot
@@ -315,6 +340,9 @@ fun BeansScreen(
             stations = stations,
             defaultMethod = activeStation?.methodEnum() ?: BrewMethod.ESPRESSO,
             defaultStationId = activeStation?.id,
+            isAiConfigured = isAiConfigured,
+            isScanningLabel = isScanningLabel,
+            onScanBeanLabel = onScanBeanLabel,
             onDismiss = {
                 showCreateDialog = false
                 editingBean = null
@@ -562,10 +590,19 @@ private fun BeanFormDialog(
     stations: List<BrewStation>,
     defaultMethod: BrewMethod,
     defaultStationId: String?,
+    isAiConfigured: Boolean,
+    isScanningLabel: Boolean,
+    onScanBeanLabel: (
+        photoId: String,
+        photoData: String,
+        onResult: (AiUsageResult<ScannedBeanLabel>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
     onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String, String, String, Double?) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var roaster by remember(existing) { mutableStateOf(existing?.roaster.orEmpty()) }
     var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: defaultMethod) }
@@ -585,6 +622,8 @@ private fun BeanFormDialog(
     var photoId by remember(existing) { mutableStateOf(existing?.photoId.orEmpty()) }
     var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
     var notes by remember(existing) { mutableStateOf(existing?.expectedTastingNotes?.toSet() ?: emptySet()) }
+    var scanStatusMsg by remember { mutableStateOf<String?>(null) }
+    var scanErrorMsg by remember { mutableStateOf<String?>(null) }
 
     val matchingStations = stations.filter { it.methodEnum() == method }
 
@@ -776,10 +815,97 @@ private fun BeanFormDialog(
                     onPhotoChanged = { newId, newLegacy ->
                         photoId = newId
                         photoData = newLegacy
+                        scanStatusMsg = null
+                        scanErrorMsg = null
                     },
                     onError = onError,
                     testTag = "bean_photo_attach_button"
                 )
+                if (isAiConfigured && (photoId.isNotBlank() || photoData.isNotBlank())) {
+                    OutlinedButton(
+                        onClick = {
+                            scanStatusMsg = null
+                            scanErrorMsg = null
+                            onScanBeanLabel(
+                                photoId,
+                                photoData,
+                                { usage ->
+                                    val scanned = usage.data
+                                    scanned.name?.let { name = it }
+                                    scanned.roaster?.let { roaster = it }
+                                    scanned.method?.let { newMethod ->
+                                        method = newMethod
+                                        if (stations.none { it.id == stationId && it.methodEnum() == newMethod }) {
+                                            stationId = null
+                                        }
+                                    }
+                                    scanned.roastDate?.let { roastDate = it }
+                                    scanned.initialWeightG?.let { w ->
+                                        weightText = DialInEngine.formatNumber(w)
+                                        if (existing == null) remainingText = weightText
+                                    }
+                                    scanned.degassingDays?.let { degassingText = it.toString() }
+                                    scanned.region?.let { region = it }
+                                    scanned.variety?.let { variety = it }
+                                    scanned.process?.let { process = it }
+                                    scanned.altitude?.let { altitude = it }
+                                    if (scanned.expectedTastingNotes.isNotEmpty()) {
+                                        notes = scanned.expectedTastingNotes
+                                            .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
+                                            .toSet()
+                                    }
+                                    scanStatusMsg = context.getString(
+                                        R.string.ai_scan_label_success,
+                                        usage.displayModelLabel()
+                                    )
+                                },
+                                { err -> scanErrorMsg = err }
+                            )
+                        },
+                        enabled = !isScanningLabel,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ai_scan_bean_label_button")
+                    ) {
+                        if (isScanningLabel) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = CopperLight
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.ai_scanning_label), color = CopperLight)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = CopperLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.ai_scan_label_button), color = CopperLight)
+                        }
+                    }
+                    scanStatusMsg?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SageReady,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    scanErrorMsg?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TerracottaWarn,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.beans_form_expected_notes),
                     style = MaterialTheme.typography.labelMedium,

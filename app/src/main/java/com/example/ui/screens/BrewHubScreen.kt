@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AiUsageResult
+import com.example.ai.ParsedBrewInput
+import com.example.ai.StarterRecipeSuggestion
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
@@ -42,6 +45,7 @@ import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
 import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoSurface
+import com.example.ui.viewmodel.AiCoachUiState
 import com.example.ui.viewmodel.BrewSubTab
 import com.example.ui.viewmodel.LastSavedFeedback
 import com.example.ui.viewmodel.PreloadedBrewRecipe
@@ -101,6 +105,25 @@ fun BrewHubScreen(
     onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
     loadingLogsContent: @Composable () -> Unit,
     errorLogsContent: @Composable () -> Unit,
+    isAiConfigured: Boolean = false,
+    isParsingBrewText: Boolean = false,
+    isSuggestingStarter: Boolean = false,
+    coachState: AiCoachUiState = AiCoachUiState.Idle,
+    onParseBrewText: (
+        rawText: String,
+        station: BrewStation,
+        beans: List<Bean>,
+        onResult: (AiUsageResult<ParsedBrewInput>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onSuggestStarterRecipe: (
+        bean: Bean,
+        station: BrewStation,
+        onResult: (AiUsageResult<StarterRecipeSuggestion>) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onAskAiCoach: (bean: Bean, station: BrewStation) -> Unit = { _, _ -> },
+    onClearCoach: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     if (subTab == BrewSubTab.HISTORY) {
@@ -168,6 +191,14 @@ fun BrewHubScreen(
                     onSaveBrew = onSaveBrew,
                     onPinFeedbackSweetSpot = onPinFeedbackSweetSpot,
                     onDismissFeedback = onDismissFeedback,
+                    isAiConfigured = isAiConfigured,
+                    isParsingBrewText = isParsingBrewText,
+                    isSuggestingStarter = isSuggestingStarter,
+                    coachState = coachState,
+                    onParseBrewText = onParseBrewText,
+                    onSuggestStarterRecipe = onSuggestStarterRecipe,
+                    onAskAiCoach = onAskAiCoach,
+                    onClearCoach = onClearCoach,
                     onShowMessage = onShowMessage
                 )
 
