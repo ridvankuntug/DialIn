@@ -438,6 +438,10 @@
     <string name="ai_clear_action">Clear</string>
     <string name="ai_cleared_msg">%1$s key removed from device</string>
     <string name="ai_security_note">Your key is encrypted on this device with Android Keystore and is never synced to your household or server.</string>
+    <string name="ai_fallback_model_label">Fallback Model (Optional)</string>
+    <string name="ai_fallback_model_hint">Auto-picked if empty</string>
+    <string name="ai_fallback_used_suffix">fallback</string>
+    <string name="ai_fallback_auto_note">If the primary model fails or is deprecated, your fallback model (or another compatible live model) is tried automatically.</string>
     <string name="ai_error_not_configured">Enter an API key in Settings → AI Assistant first.</string>
     <string name="ai_error_invalid_key">API key appears invalid or unauthorized.</string>
     <string name="ai_error_rate_limit">API quota or rate limit reached. Please try again later.</string>

@@ -638,8 +638,8 @@ private fun AuthenticatedApp(
                                         onFetchAiModels = { prov, key, modelId, baseUrl, onPicked ->
                                             aiVm.fetchModels(context, prov, key, modelId, baseUrl, onPicked)
                                         },
-                                        onSaveAndTestAi = { prov, key, modelId, baseUrl ->
-                                            aiVm.saveAndTestConfig(context, prov, key, modelId, baseUrl)
+                                        onSaveAndTestAi = { prov, key, modelId, fallbackModelId, baseUrl ->
+                                            aiVm.saveAndTestConfig(context, prov, key, modelId, fallbackModelId, baseUrl)
                                         },
                                         onClearAiProvider = { aiVm.clearProviderConfig(context, it) },
                                         currentVersionLabel = updateVm.currentVersionLabel,

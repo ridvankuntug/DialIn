@@ -856,7 +856,9 @@ private fun BeanFormDialog(
                                     }
                                     scanStatusMsg = context.getString(
                                         R.string.ai_scan_label_success,
-                                        usage.displayModelLabel()
+                                        usage.displayModelLabel(
+                                            context.getString(R.string.ai_fallback_used_suffix)
+                                        )
                                     )
                                 },
                                 { err -> scanErrorMsg = err }

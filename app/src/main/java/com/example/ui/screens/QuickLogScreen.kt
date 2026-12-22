@@ -581,7 +581,9 @@ fun QuickLogScreen(
                                                 context.getString(
                                                     R.string.ai_brew_text_filled,
                                                     p.filledFieldsCount(),
-                                                    usage.displayModelLabel()
+                                                    usage.displayModelLabel(
+                                                        context.getString(R.string.ai_fallback_used_suffix)
+                                                    )
                                                 )
                                             )
                                         },
@@ -717,7 +719,9 @@ fun QuickLogScreen(
                             onShowMessage(
                                 context.getString(
                                     R.string.ai_starter_applied,
-                                    usage.displayModelLabel()
+                                    usage.displayModelLabel(
+                                        context.getString(R.string.ai_fallback_used_suffix)
+                                    )
                                 )
                             )
                         },
@@ -779,7 +783,10 @@ fun QuickLogScreen(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.ai_coach_model_badge, usage.displayModelLabel()),
+                            text = stringResource(
+                                R.string.ai_coach_model_badge,
+                                usage.displayModelLabel(stringResource(R.string.ai_fallback_used_suffix))
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

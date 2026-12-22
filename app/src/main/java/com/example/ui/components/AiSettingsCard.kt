@@ -77,7 +77,7 @@ fun AiSettingsCard(
     state: ByokSettingsUiState,
     onSelectProvider: (AiProvider) -> Unit,
     onFetchModels: (provider: AiProvider, apiKey: String, modelId: String, customBaseUrl: String, onPicked: (String) -> Unit) -> Unit,
-    onSaveAndTest: (provider: AiProvider, apiKey: String, modelId: String, customBaseUrl: String) -> Unit,
+    onSaveAndTest: (provider: AiProvider, apiKey: String, modelId: String, fallbackModelId: String, customBaseUrl: String) -> Unit,
     onClearProvider: (AiProvider) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -91,15 +91,20 @@ fun AiSettingsCard(
     var modelInput by remember(activeProvider, savedConfig?.modelId) {
         mutableStateOf(savedConfig?.modelId.orEmpty().ifBlank { activeProvider.defaultModel })
     }
+    var fallbackModelInput by remember(activeProvider, savedConfig?.fallbackModelId) {
+        mutableStateOf(savedConfig?.fallbackModelId.orEmpty())
+    }
     var baseUrlInput by remember(activeProvider, savedConfig?.customBaseUrl) {
         mutableStateOf(savedConfig?.customBaseUrl.orEmpty().ifBlank { activeProvider.defaultBaseUrl })
     }
     var showKey by remember { mutableStateOf(false) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
+    var fallbackMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeProvider) {
         showKey = false
         modelMenuExpanded = false
+        fallbackMenuExpanded = false
     }
 
     Card(
@@ -299,6 +304,9 @@ fun AiSettingsCard(
                     onClick = {
                         onFetchModels(activeProvider, apiKeyInput, modelInput, baseUrlInput) { picked ->
                             modelInput = picked
+                            if (fallbackModelInput.equals(picked, ignoreCase = true)) {
+                                fallbackModelInput = ""
+                            }
                         }
                     },
                     enabled = !state.isFetchingModels && !state.isTestingConnection && apiKeyInput.isNotBlank(),
@@ -363,6 +371,77 @@ fun AiSettingsCard(
                 }
             }
 
+            val fallbackCandidates = remember(fetchedModels, modelInput) {
+                fetchedModels.filterNot { it.id.equals(modelInput.trim(), ignoreCase = true) }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = fallbackModelInput,
+                    onValueChange = { fallbackModelInput = it.trim().take(120) },
+                    label = { Text(stringResource(R.string.ai_fallback_model_label)) },
+                    placeholder = { Text(stringResource(R.string.ai_fallback_model_hint)) },
+                    singleLine = true,
+                    trailingIcon = if (fallbackCandidates.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { fallbackMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = stringResource(R.string.ai_fallback_model_label),
+                                    tint = CopperLight
+                                )
+                            }
+                        }
+                    } else null,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_fallback_model_input")
+                )
+
+                DropdownMenu(
+                    expanded = fallbackMenuExpanded && fallbackCandidates.isNotEmpty(),
+                    onDismissRequest = { fallbackMenuExpanded = false },
+                    containerColor = EspressoSurface,
+                    modifier = Modifier.widthIn(min = 260.dp, max = 380.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.ai_fallback_model_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            fallbackModelInput = ""
+                            fallbackMenuExpanded = false
+                        }
+                    )
+                    fallbackCandidates.forEach { option ->
+                        val isSelected = fallbackModelInput.equals(option.id, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
+                                ModelOptionRow(
+                                    option = option,
+                                    isSelected = isSelected
+                                )
+                            },
+                            onClick = {
+                                fallbackModelInput = option.id
+                                fallbackMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.ai_fallback_auto_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             // Action row: Save & Test + Clear
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -371,7 +450,7 @@ fun AiSettingsCard(
             ) {
                 Button(
                     onClick = {
-                        onSaveAndTest(activeProvider, apiKeyInput, modelInput, baseUrlInput)
+                        onSaveAndTest(activeProvider, apiKeyInput, modelInput, fallbackModelInput, baseUrlInput)
                     },
                     enabled = !state.isTestingConnection && !state.isFetchingModels && apiKeyInput.isNotBlank(),
                     shape = RoundedCornerShape(14.dp),
@@ -397,6 +476,7 @@ fun AiSettingsCard(
                     TextButton(
                         onClick = {
                             apiKeyInput = ""
+                            fallbackModelInput = ""
                             onClearProvider(activeProvider)
                         },
                         enabled = !state.isTestingConnection && !state.isFetchingModels,

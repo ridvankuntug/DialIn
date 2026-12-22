@@ -234,7 +234,9 @@ fun AiCoachPanel(
                         Text(
                             text = stringResource(
                                 R.string.ai_coach_model_badge,
-                                coachState.result.displayModelLabel()
+                                coachState.result.displayModelLabel(
+                                    stringResource(R.string.ai_fallback_used_suffix)
+                                )
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

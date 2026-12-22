@@ -159,6 +159,7 @@ class ByokAiViewModel(
         provider: AiProvider,
         apiKey: String,
         modelId: String,
+        fallbackModelId: String = "",
         customBaseUrl: String
     ) {
         val cleanModel = modelId.trim().ifBlank { provider.defaultModel }
@@ -168,6 +169,7 @@ class ByokAiViewModel(
             apiKey = apiKey,
             modelId = cleanModel,
             customBaseUrl = cleanUrl,
+            fallbackModelId = fallbackModelId,
             setAsActive = true
         )
         val activeCfg = savedSnapshot.activeConfig()
@@ -182,6 +184,7 @@ class ByokAiViewModel(
             return
         }
 
+        val cachedModels = _settingsState.value.modelsByProvider[provider].orEmpty()
         viewModelScope.launch {
             _settingsState.update {
                 it.copy(
@@ -192,12 +195,17 @@ class ByokAiViewModel(
                 )
             }
             try {
-                val res = client.testConnection(activeCfg)
+                val res = client.testConnection(
+                    config = activeCfg,
+                    availableModels = cachedModels,
+                    onModelsDiscovered = { cacheDiscoveredModels(provider, it) }
+                )
                 res.onSuccess { usage ->
+                    val label = usage.displayModelLabel(context.getString(R.string.ai_fallback_used_suffix))
                     _settingsState.update {
                         it.copy(
                             isTestingConnection = false,
-                            statusMessage = context.getString(R.string.ai_test_success, usage.displayModelLabel()),
+                            statusMessage = context.getString(R.string.ai_test_success, label),
                             errorMessage = null
                         )
                     }
@@ -244,6 +252,7 @@ class ByokAiViewModel(
             return
         }
 
+        val cachedModels = _settingsState.value.modelsByProvider[cfg.provider].orEmpty()
         viewModelScope.launch {
             _isScanningLabel.value = true
             try {
@@ -259,7 +268,14 @@ class ByokAiViewModel(
                 }
 
                 val prompts = AiPrompts.buildBeanScanPrompts()
-                val rawRes = client.generateJson(cfg, prompts, imageJpegBytes = bytes, maxTokens = 900)
+                val rawRes = client.generateJson(
+                    config = cfg,
+                    prompts = prompts,
+                    imageJpegBytes = bytes,
+                    maxTokens = 2048,
+                    availableModels = cachedModels,
+                    onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
+                )
                 rawRes.onSuccess { usage ->
                     val parsed = runCatching { AiJsonParsers.parseScannedBeanLabel(usage.data) }
                     parsed.onSuccess { label ->
@@ -268,7 +284,9 @@ class ByokAiViewModel(
                                 data = label,
                                 provider = usage.provider,
                                 requestedModel = usage.requestedModel,
-                                reportedModel = usage.reportedModel
+                                reportedModel = usage.reportedModel,
+                                usedFallback = usage.usedFallback,
+                                originalModel = usage.originalModel
                             )
                         )
                     }.onFailure {
@@ -301,11 +319,19 @@ class ByokAiViewModel(
             return
         }
 
+        val cachedModels = _settingsState.value.modelsByProvider[cfg.provider].orEmpty()
         viewModelScope.launch {
             _isParsingBrewText.value = true
             try {
                 val prompts = AiPrompts.buildBrewParsePrompts(trimmed, activeStation, beans)
-                val rawRes = client.generateJson(cfg, prompts, imageJpegBytes = null, maxTokens = 700)
+                val rawRes = client.generateJson(
+                    config = cfg,
+                    prompts = prompts,
+                    imageJpegBytes = null,
+                    maxTokens = 2048,
+                    availableModels = cachedModels,
+                    onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
+                )
                 rawRes.onSuccess { usage ->
                     val parsed = runCatching { AiJsonParsers.parseBrewInput(usage.data, beans) }
                     parsed.onSuccess { brewInput ->
@@ -317,7 +343,9 @@ class ByokAiViewModel(
                                     data = brewInput,
                                     provider = usage.provider,
                                     requestedModel = usage.requestedModel,
-                                    reportedModel = usage.reportedModel
+                                    reportedModel = usage.reportedModel,
+                                    usedFallback = usage.usedFallback,
+                                    originalModel = usage.originalModel
                                 )
                             )
                         }
@@ -348,11 +376,19 @@ class ByokAiViewModel(
             return
         }
 
+        val cachedModels = _settingsState.value.modelsByProvider[cfg.provider].orEmpty()
         viewModelScope.launch {
             _isSuggestingStarter.value = true
             try {
                 val prompts = AiPrompts.buildStarterRecipePrompts(bean, station)
-                val rawRes = client.generateJson(cfg, prompts, imageJpegBytes = null, maxTokens = 700)
+                val rawRes = client.generateJson(
+                    config = cfg,
+                    prompts = prompts,
+                    imageJpegBytes = null,
+                    maxTokens = 2048,
+                    availableModels = cachedModels,
+                    onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
+                )
                 rawRes.onSuccess { usage ->
                     val parsed = runCatching { AiJsonParsers.parseStarterRecipe(usage.data, station.methodEnum()) }
                     parsed.onSuccess { starter ->
@@ -361,7 +397,9 @@ class ByokAiViewModel(
                                 data = starter,
                                 provider = usage.provider,
                                 requestedModel = usage.requestedModel,
-                                reportedModel = usage.reportedModel
+                                reportedModel = usage.reportedModel,
+                                usedFallback = usage.usedFallback,
+                                originalModel = usage.originalModel
                             )
                         )
                     }.onFailure {
@@ -390,11 +428,19 @@ class ByokAiViewModel(
             return
         }
 
+        val cachedModels = _settingsState.value.modelsByProvider[cfg.provider].orEmpty()
         viewModelScope.launch {
             _coachState.value = AiCoachUiState.Loading
             try {
                 val prompts = AiPrompts.buildCoachPrompts(bean, station, beanLogsNewestFirst)
-                val rawRes = client.generateJson(cfg, prompts, imageJpegBytes = null, maxTokens = 800)
+                val rawRes = client.generateJson(
+                    config = cfg,
+                    prompts = prompts,
+                    imageJpegBytes = null,
+                    maxTokens = 2048,
+                    availableModels = cachedModels,
+                    onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
+                )
                 rawRes.onSuccess { usage ->
                     val parsed = runCatching { AiJsonParsers.parseCoachAdvice(usage.data) }
                     parsed.onSuccess { advice ->
@@ -403,7 +449,9 @@ class ByokAiViewModel(
                                 data = advice,
                                 provider = usage.provider,
                                 requestedModel = usage.requestedModel,
-                                reportedModel = usage.reportedModel
+                                reportedModel = usage.reportedModel,
+                                usedFallback = usage.usedFallback,
+                                originalModel = usage.originalModel
                             )
                         )
                     }.onFailure {
@@ -415,6 +463,13 @@ class ByokAiViewModel(
             } catch (ce: CancellationException) {
                 throw ce
             }
+        }
+    }
+
+    private fun cacheDiscoveredModels(provider: AiProvider, models: List<AiModelOption>) {
+        if (models.isEmpty()) return
+        _settingsState.update { state ->
+            state.copy(modelsByProvider = state.modelsByProvider + (provider to models))
         }
     }
 

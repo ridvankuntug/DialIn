@@ -68,7 +68,7 @@ fun SettingsScreen(
     aiSettingsState: ByokSettingsUiState,
     onSelectAiProvider: (AiProvider) -> Unit,
     onFetchAiModels: (AiProvider, String, String, String, (String) -> Unit) -> Unit,
-    onSaveAndTestAi: (AiProvider, String, String, String) -> Unit,
+    onSaveAndTestAi: (AiProvider, String, String, String, String) -> Unit,
     onClearAiProvider: (AiProvider) -> Unit,
     currentVersionLabel: String,
     configuredRepoSlug: String,

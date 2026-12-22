@@ -438,6 +438,10 @@
     <string name="ai_clear_action">Temizle</string>
     <string name="ai_cleared_msg">%1$s anahtarı cihazdan silindi</string>
     <string name="ai_security_note">Anahtarın yalnızca bu cihazda Android Keystore ile şifrelenerek saklanır; ortak eve veya sunucuya gönderilmez.</string>
+    <string name="ai_fallback_model_label">Yedek Model (Opsiyonel)</string>
+    <string name="ai_fallback_model_hint">Boşsa otomatik seçilir</string>
+    <string name="ai_fallback_used_suffix">yedek</string>
+    <string name="ai_fallback_auto_note">Ana model hata verirse veya kullanım dışıysa önce yedek model, yoksa listedeki uygun başka bir model otomatik denenir.</string>
     <string name="ai_error_not_configured">Önce Ayarlar → Yapay Zeka üzerinden bir API anahtarı girin.</string>
     <string name="ai_error_invalid_key">API anahtarı geçersiz veya yetkisiz görünüyor.</string>
     <string name="ai_error_rate_limit">API kota veya hız sınırına ulaşıldı. Daha sonra tekrar deneyin.</string>

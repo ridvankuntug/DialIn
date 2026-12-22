@@ -11,7 +11,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 enum class AiErrorKind {
     NOT_CONFIGURED,
@@ -87,98 +89,198 @@ class ByokAiClient(
             }
         }
 
-    suspend fun testConnection(config: AiProviderConfig): Result<AiUsageResult<String>> =
-        generateRaw(
+    suspend fun testConnection(
+        config: AiProviderConfig,
+        availableModels: List<AiModelOption> = emptyList(),
+        onModelsDiscovered: (List<AiModelOption>) -> Unit = {}
+    ): Result<AiUsageResult<String>> =
+        executeWithFallback(
             config = config,
             systemPrompt = "Respond concisely with raw JSON: {\"status\":\"ok\"}",
             userPrompt = "Reply with {\"status\":\"ok\"}.",
             imageJpegBytes = null,
-            maxTokens = 64,
-            expectJsonObject = true
+            maxTokens = 256,
+            expectJsonObject = true,
+            availableModels = availableModels,
+            onModelsDiscovered = onModelsDiscovered
         )
 
     suspend fun generateJson(
         config: AiProviderConfig,
         prompts: PromptPair,
         imageJpegBytes: ByteArray? = null,
-        maxTokens: Int = 1024
+        maxTokens: Int = 2048,
+        availableModels: List<AiModelOption> = emptyList(),
+        onModelsDiscovered: (List<AiModelOption>) -> Unit = {}
     ): Result<AiUsageResult<String>> =
-        generateRaw(
+        executeWithFallback(
             config = config,
             systemPrompt = prompts.systemPrompt,
             userPrompt = prompts.userPrompt,
             imageJpegBytes = imageJpegBytes,
             maxTokens = maxTokens,
-            expectJsonObject = true
+            expectJsonObject = true,
+            availableModels = availableModels,
+            onModelsDiscovered = onModelsDiscovered
         )
 
-    private suspend fun generateRaw(
+    private suspend fun executeWithFallback(
         config: AiProviderConfig,
         systemPrompt: String,
         userPrompt: String,
         imageJpegBytes: ByteArray?,
         maxTokens: Int,
-        expectJsonObject: Boolean
+        expectJsonObject: Boolean,
+        availableModels: List<AiModelOption>,
+        onModelsDiscovered: (List<AiModelOption>) -> Unit
     ): Result<AiUsageResult<String>> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (!config.isConfigured()) {
-                throw ByokAiException(AiErrorKind.NOT_CONFIGURED, message = "AI provider is not configured")
-            }
-
-            val modelId = config.effectiveModelId()
-            val apiKey = config.apiKey.trim()
-            val baseUrl = config.effectiveBaseUrl()
-
-            val request = when (config.provider) {
-                AiProvider.GEMINI -> buildGeminiRequest(
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    modelId = modelId,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    imageBytes = imageJpegBytes,
-                    maxTokens = maxTokens,
-                    expectJson = expectJsonObject && !modelId.contains("gemma", ignoreCase = true)
-                )
-
-                AiProvider.OPENAI, AiProvider.OPENAI_COMPATIBLE -> buildOpenAiRequest(
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    modelId = modelId,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    imageBytes = imageJpegBytes,
-                    maxTokens = maxTokens,
-                    useResponseFormatJson = expectJsonObject && config.provider == AiProvider.OPENAI
-                )
-
-                AiProvider.ANTHROPIC -> buildAnthropicRequest(
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    modelId = modelId,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    imageBytes = imageJpegBytes,
-                    maxTokens = maxTokens
-                )
-            }
-
-            val (status, body) = executeRequest(request)
-            if (status !in 200..299) {
-                throw mapHttpError(config.provider, status, body, hadImage = imageJpegBytes != null)
-            }
-
-            val (text, reportedModel) = parseProviderTextAndModel(config.provider, body)
-            if (text.isBlank()) {
-                throw ByokAiException(AiErrorKind.PARSE_ERROR, message = "Model returned empty content")
-            }
-            AiUsageResult(
-                data = text,
-                provider = config.provider,
-                requestedModel = modelId,
-                reportedModel = reportedModel
+        if (!config.isConfigured()) {
+            return@withContext Result.failure(
+                ByokAiException(AiErrorKind.NOT_CONFIGURED, message = "AI provider is not configured")
             )
         }
+
+        val hadImage = imageJpegBytes != null
+        val primaryModel = config.effectiveModelId()
+        val candidatesQueue = ArrayDeque(
+            AiJsonParsers.buildFallbackCandidates(
+                config = config,
+                availableModels = availableModels,
+                hadImage = hadImage,
+                maxCandidates = MAX_FALLBACK_ATTEMPTS
+            )
+        )
+        val tried = linkedSetOf<String>()
+        var discoveredAttempted = availableModels.isNotEmpty()
+        var lastError: Throwable? = null
+        var attemptIndex = 0
+
+        while (attemptIndex < MAX_FALLBACK_ATTEMPTS) {
+            if (candidatesQueue.isEmpty()) break
+            val modelId = candidatesQueue.removeFirst()
+            if (!tried.add(modelId.lowercase(Locale.US))) continue
+
+            try {
+                val usage = executeSingleModel(
+                    config = config,
+                    modelId = modelId,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageJpegBytes = imageJpegBytes,
+                    maxTokens = maxTokens,
+                    expectJsonObject = expectJsonObject
+                )
+                return@withContext Result.success(
+                    usage.copy(
+                        usedFallback = attemptIndex > 0,
+                        originalModel = if (attemptIndex > 0) primaryModel else null
+                    )
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                lastError = err
+                val byokEx = err as? ByokAiException
+                if (byokEx == null || !isFallbackEligible(byokEx, hadImage)) {
+                    return@withContext Result.failure(err)
+                }
+
+                attemptIndex++
+                if (attemptIndex >= MAX_FALLBACK_ATTEMPTS) break
+
+                val shouldDiscoverNow = !discoveredAttempted &&
+                    (candidatesQueue.isEmpty() || byokEx.kind == AiErrorKind.MODEL_NOT_FOUND)
+                if (shouldDiscoverNow) {
+                    discoveredAttempted = true
+                    val discovered = fetchAvailableModels(config).getOrNull().orEmpty()
+                    if (discovered.isNotEmpty()) {
+                        onModelsDiscovered(discovered)
+                        val refreshed = AiJsonParsers.buildFallbackCandidates(
+                            config = config,
+                            availableModels = discovered,
+                            hadImage = hadImage,
+                            maxCandidates = MAX_FALLBACK_ATTEMPTS + tried.size
+                        ).filter { candidate ->
+                            candidate.lowercase(Locale.US) !in tried
+                        }
+                        if (refreshed.isNotEmpty()) {
+                            candidatesQueue.clear()
+                            refreshed.forEach { candidatesQueue.addLast(it) }
+                        }
+                    }
+                }
+            }
+        }
+
+        Result.failure(
+            lastError ?: ByokAiException(
+                AiErrorKind.MODEL_NOT_FOUND,
+                message = "No compatible model available"
+            )
+        )
+    }
+
+    private fun executeSingleModel(
+        config: AiProviderConfig,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        imageJpegBytes: ByteArray?,
+        maxTokens: Int,
+        expectJsonObject: Boolean
+    ): AiUsageResult<String> {
+        val apiKey = config.apiKey.trim()
+        val baseUrl = config.effectiveBaseUrl()
+
+        val request = when (config.provider) {
+            AiProvider.GEMINI -> buildGeminiRequest(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                imageBytes = imageJpegBytes,
+                maxTokens = maxTokens,
+                expectJson = expectJsonObject && !modelId.contains("gemma", ignoreCase = true)
+            )
+
+            AiProvider.OPENAI, AiProvider.OPENAI_COMPATIBLE -> buildOpenAiRequest(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                imageBytes = imageJpegBytes,
+                maxTokens = maxTokens,
+                useResponseFormatJson = expectJsonObject && config.provider == AiProvider.OPENAI
+            )
+
+            AiProvider.ANTHROPIC -> buildAnthropicRequest(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                imageBytes = imageJpegBytes,
+                maxTokens = maxTokens
+            )
+        }
+
+        val (status, body) = executeRequest(request)
+        if (status !in 200..299) {
+            throw mapHttpError(config.provider, status, body, hadImage = imageJpegBytes != null)
+        }
+
+        val (text, reportedModel) = parseProviderTextAndModel(config.provider, body)
+        if (text.isBlank()) {
+            throw ByokAiException(AiErrorKind.PARSE_ERROR, message = "Model returned empty content")
+        }
+        return AiUsageResult(
+            data = text,
+            provider = config.provider,
+            requestedModel = modelId,
+            reportedModel = reportedModel
+        )
     }
 
     private fun buildGeminiRequest(
@@ -423,7 +525,14 @@ class ByokAiClient(
             hadImage && (lower.contains("image") || lower.contains("vision") || lower.contains("multimodal") || lower.contains("inline_data")) ->
                 AiErrorKind.VISION_UNSUPPORTED
 
-            status == 404 || lower.contains("not found") || lower.contains("does not exist") ->
+            status == 404 ||
+                lower.contains("not found") ||
+                lower.contains("does not exist") ||
+                lower.contains("deprecated") ||
+                lower.contains("no longer available") ||
+                lower.contains("no longer supported") ||
+                lower.contains("retired") ||
+                lower.contains("is not supported for generatecontent") ->
                 AiErrorKind.MODEL_NOT_FOUND
 
             status in 400..499 -> AiErrorKind.BAD_REQUEST
@@ -436,6 +545,23 @@ class ByokAiClient(
         )
     }
 
+    internal fun isFallbackEligible(error: ByokAiException, hadImage: Boolean): Boolean =
+        when (error.kind) {
+            AiErrorKind.MODEL_NOT_FOUND,
+            AiErrorKind.RATE_LIMIT,
+            AiErrorKind.TIMEOUT -> true
+
+            AiErrorKind.VISION_UNSUPPORTED -> hadImage
+
+            AiErrorKind.UNKNOWN -> error.httpStatus != null && error.httpStatus in 500..599
+
+            AiErrorKind.NOT_CONFIGURED,
+            AiErrorKind.INVALID_KEY,
+            AiErrorKind.BAD_REQUEST,
+            AiErrorKind.NETWORK,
+            AiErrorKind.PARSE_ERROR -> false
+        }
+
     private fun extractErrorMessage(rawBody: String): String =
         runCatching {
             val root = JSONObject(rawBody)
@@ -446,5 +572,6 @@ class ByokAiClient(
 
     companion object {
         private const val ANTHROPIC_VERSION = "2023-06-01"
+        const val MAX_FALLBACK_ATTEMPTS = 3
     }
 }

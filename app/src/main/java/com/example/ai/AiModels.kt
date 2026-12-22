@@ -12,7 +12,7 @@ enum class AiProvider(
     GEMINI(
         id = "gemini",
         displayName = "Google Gemini",
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-4-hydrogen",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
     ),
     OPENAI(
@@ -52,9 +52,14 @@ data class AiProviderConfig(
     val provider: AiProvider = AiProvider.GEMINI,
     val apiKey: String = "",
     val modelId: String = provider.defaultModel,
+    val fallbackModelId: String = "",
     val customBaseUrl: String = provider.defaultBaseUrl
 ) {
     fun effectiveModelId(): String = modelId.trim().ifBlank { provider.defaultModel }
+
+    fun effectiveFallbackModelId(): String = fallbackModelId.trim()
+        .takeIf { it.isNotBlank() && !it.equals(effectiveModelId(), ignoreCase = true) }
+        .orEmpty()
 
     fun effectiveBaseUrl(): String {
         val raw = if (provider.supportsCustomBaseUrl) {
@@ -83,12 +88,19 @@ data class AiUsageResult<T>(
     val data: T,
     val provider: AiProvider,
     val requestedModel: String,
-    val reportedModel: String? = null
+    val reportedModel: String? = null,
+    val usedFallback: Boolean = false,
+    val originalModel: String? = null
 ) {
-    fun displayModelLabel(): String {
+    fun displayModelLabel(fallbackSuffix: String? = "yedek"): String {
         val cleanReported = reportedModel?.trim()?.removePrefix("models/")?.takeIf { it.isNotBlank() }
         val modelShown = cleanReported ?: requestedModel
-        return "${provider.displayName} · $modelShown"
+        val base = "${provider.displayName} · $modelShown"
+        return if (usedFallback && !fallbackSuffix.isNullOrBlank()) {
+            "$base ($fallbackSuffix)"
+        } else {
+            base
+        }
     }
 }
 

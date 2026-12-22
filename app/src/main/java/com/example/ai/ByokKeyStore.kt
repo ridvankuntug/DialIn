@@ -103,6 +103,7 @@ class ByokKeyStore(
         apiKey: String,
         modelId: String,
         customBaseUrl: String,
+        fallbackModelId: String = "",
         setAsActive: Boolean = true
     ): ByokSettingsSnapshot {
         val trimmedKey = apiKey.trim()
@@ -112,6 +113,9 @@ class ByokKeyStore(
             ""
         }
         val cleanModel = modelId.trim().ifBlank { provider.defaultModel }
+        val cleanFallback = fallbackModelId.trim()
+            .takeIf { it.isNotBlank() && !it.equals(cleanModel, ignoreCase = true) }
+            .orEmpty()
         val cleanUrl = customBaseUrl.trim().trimEnd('/').ifBlank { provider.defaultBaseUrl }
 
         prefs.edit().apply {
@@ -121,6 +125,11 @@ class ByokKeyStore(
                 remove(keyPref(provider))
             }
             putString(modelPref(provider), cleanModel)
+            if (cleanFallback.isNotEmpty()) {
+                putString(fallbackModelPref(provider), cleanFallback)
+            } else {
+                remove(fallbackModelPref(provider))
+            }
             if (provider.supportsCustomBaseUrl) {
                 putString(urlPref(provider), cleanUrl)
             }
@@ -143,6 +152,7 @@ class ByokKeyStore(
         prefs.edit().apply {
             remove(keyPref(provider))
             remove(modelPref(provider))
+            remove(fallbackModelPref(provider))
             remove(urlPref(provider))
             apply()
         }
@@ -164,6 +174,7 @@ class ByokKeyStore(
         }
         val model = prefs.getString(modelPref(provider), null)?.trim().orEmpty()
             .ifBlank { provider.defaultModel }
+        val fallbackModel = prefs.getString(fallbackModelPref(provider), null)?.trim().orEmpty()
         val baseUrl = if (provider.supportsCustomBaseUrl) {
             prefs.getString(urlPref(provider), null)?.trim().orEmpty().ifBlank { provider.defaultBaseUrl }
         } else {
@@ -173,6 +184,7 @@ class ByokKeyStore(
             provider = provider,
             apiKey = decryptedKey,
             modelId = model,
+            fallbackModelId = fallbackModel,
             customBaseUrl = baseUrl
         )
     }
@@ -182,6 +194,7 @@ class ByokKeyStore(
         private const val KEY_ACTIVE_PROVIDER = "active_provider"
         private fun keyPref(provider: AiProvider) = "enc_key_${provider.id}"
         private fun modelPref(provider: AiProvider) = "model_${provider.id}"
+        private fun fallbackModelPref(provider: AiProvider) = "fallback_model_${provider.id}"
         private fun urlPref(provider: AiProvider) = "url_${provider.id}"
     }
 }

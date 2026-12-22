@@ -231,10 +231,48 @@ object AiJsonParsers {
         )
     }
 
+    private val DEPRECATED_GEMINI_REGEX = Regex("^gemini-(1(\\.\\d+)?|2(\\.\\d+)?)(-|$)", RegexOption.IGNORE_CASE)
+
+    private val GEMINI_EXCLUDED_TOKENS = listOf(
+        "embedding",
+        "imagen",
+        "veo",
+        "tts",
+        "audio",
+        "robotics",
+        "computer-use",
+        "aqa",
+        "banana",
+        "image",
+        "lyria",
+        "live",
+        "deep-research",
+        "learnlm",
+        "whisper"
+    )
+
+    private val CUSTOM_IMAGE_GEN_TOKENS = listOf(
+        "banana",
+        "imagen",
+        "flux",
+        "midjourney",
+        "stable-diffusion",
+        "sdxl",
+        "image-gen",
+        "gpt-image",
+        "-image"
+    )
+
+    fun isDeprecatedGeminiModel(modelId: String): Boolean {
+        val clean = modelId.trim().removePrefix("models/")
+        return DEPRECATED_GEMINI_REGEX.containsMatchIn(clean)
+    }
+
     fun parseGeminiModels(rawJson: String): List<AiModelOption> {
         val root = JSONObject(rawJson)
         val arr = root.optJSONArray("models") ?: JSONArray()
-        val items = mutableListOf<AiModelOption>()
+        val modernItems = mutableListOf<AiModelOption>()
+        val legacyItems = mutableListOf<AiModelOption>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val methods = obj.optJSONArray("supportedGenerationMethods")
@@ -244,29 +282,33 @@ object AiJsonParsers {
             if (!supportsGenerate) continue
             val id = obj.optString("name").removePrefix("models/").trim()
             if (id.isBlank()) continue
-            val lower = id.lowercase(Locale.US)
-            if (lower.contains("embedding") ||
-                lower.contains("imagen") ||
-                lower.contains("veo") ||
-                lower.contains("tts") ||
-                lower.contains("audio") ||
-                lower.contains("robotics") ||
-                lower.contains("computer-use") ||
-                lower.contains("aqa")
-            ) {
+            val displayName = obj.optString("displayName").trim().ifBlank { id }
+            val lowerId = id.lowercase(Locale.US)
+            val lowerName = displayName.lowercase(Locale.US)
+
+            if (GEMINI_EXCLUDED_TOKENS.any { token -> lowerId.contains(token) || lowerName.contains(token) }) {
                 continue
             }
-            val displayName = obj.optString("displayName").trim().ifBlank { id }
-            val supportsVision = lower.contains("gemini") && !lower.contains("gemma")
-            items += AiModelOption(
+
+            val supportsVision = lowerId.contains("gemini") && !lowerId.contains("gemma")
+            val option = AiModelOption(
                 id = id,
                 displayName = displayName,
                 supportsVision = supportsVision,
                 subtitle = id
             )
+            if (isDeprecatedGeminiModel(id)) {
+                legacyItems += option
+            } else {
+                modernItems += option
+            }
         }
-        return items.distinctBy { it.id }.sortedWith(
-            compareByDescending<AiModelOption> { it.id.contains("flash", ignoreCase = true) }
+        val pool = if (modernItems.isNotEmpty()) modernItems else legacyItems
+        return pool.distinctBy { it.id }.sortedWith(
+            compareByDescending<AiModelOption> { it.id.contains("gemini-4-hydrogen", ignoreCase = true) }
+                .thenByDescending { it.id.contains("gemini-3.8-flash", ignoreCase = true) }
+                .thenByDescending { it.id.contains("gemini-3.5-flash-lite", ignoreCase = true) }
+                .thenByDescending { it.id.contains("flash", ignoreCase = true) }
                 .thenByDescending { !it.id.contains("exp", ignoreCase = true) && !it.id.contains("preview", ignoreCase = true) }
                 .thenBy { it.id }
         )
@@ -280,7 +322,9 @@ object AiJsonParsers {
             val obj = arr.optJSONObject(i) ?: continue
             val id = obj.optString("id").trim()
             if (id.isBlank()) continue
+            val displayName = obj.optString("name").trim().ifBlank { id }
             val lower = id.lowercase(Locale.US)
+            val lowerName = displayName.lowercase(Locale.US)
             if (lower.contains("embedding") ||
                 lower.contains("whisper") ||
                 lower.contains("tts") ||
@@ -289,6 +333,7 @@ object AiJsonParsers {
                 lower.contains("realtime") ||
                 lower.contains("audio") ||
                 lower.contains("transcribe") ||
+                CUSTOM_IMAGE_GEN_TOKENS.any { token -> lower.contains(token) || lowerName.contains(token) } ||
                 (!isCustomEndpoint && lower.contains("image"))
             ) {
                 continue
@@ -304,6 +349,12 @@ object AiJsonParsers {
 
             val archObj = obj.optJSONObject("architecture")
             val modality = archObj?.optString("modality").orEmpty().lowercase(Locale.US)
+            val outputModalities = archObj?.optJSONArray("output_modalities")
+            val outputsImage = (0 until (outputModalities?.length() ?: 0)).any {
+                outputModalities?.optString(it).equals("image", ignoreCase = true)
+            }
+            if (outputsImage || modality.endsWith("->image")) continue
+
             val inputModalities = archObj?.optJSONArray("input_modalities")
             val hasInputImage = (0 until (inputModalities?.length() ?: 0)).any {
                 inputModalities?.optString(it).equals("image", ignoreCase = true)
@@ -313,7 +364,6 @@ object AiJsonParsers {
                 modality.isNotBlank() -> false
                 else -> inferVisionFromModelId(lower)
             }
-            val displayName = obj.optString("name").trim().ifBlank { id }
             items += AiModelOption(
                 id = id,
                 displayName = displayName,
@@ -353,21 +403,84 @@ object AiJsonParsers {
         return items.distinctBy { it.id }
     }
 
-    fun pickRecommendedModel(provider: AiProvider, models: List<AiModelOption>): String? {
-        if (models.isEmpty()) return null
+    fun pickRecommendedModel(
+        provider: AiProvider,
+        models: List<AiModelOption>,
+        excludeIds: Set<String> = emptySet(),
+        requireVision: Boolean = false
+    ): String? {
+        val excludedLower = excludeIds.map { it.lowercase(Locale.US) }.toSet()
+        val eligible = models.filter { opt ->
+            opt.id.lowercase(Locale.US) !in excludedLower &&
+                (!requireVision || opt.supportsVision != false)
+        }
+        if (eligible.isEmpty()) return null
+
+        val nonDeprecated = if (provider == AiProvider.GEMINI) {
+            eligible.filterNot { isDeprecatedGeminiModel(it.id) }.ifEmpty { eligible }
+        } else {
+            eligible
+        }
+
         val preferredOrder = when (provider) {
-            AiProvider.GEMINI -> listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3", "flash")
+            AiProvider.GEMINI -> listOf(
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3",
+                "gemini-4",
+                "flash-lite",
+                "flash"
+            )
             AiProvider.OPENAI -> listOf("gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o", "mini")
             AiProvider.ANTHROPIC -> listOf("haiku", "sonnet")
-            AiProvider.OPENAI_COMPATIBLE -> listOf("gemini-2.5-flash", "gpt-4.1-mini", "gpt-4o-mini", "flash", "mini")
+            AiProvider.OPENAI_COMPATIBLE -> listOf(
+                "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gpt-4.1-mini",
+                "gpt-4o-mini",
+                "flash",
+                "mini"
+            )
         }
         for (hint in preferredOrder) {
-            val match = models.firstOrNull {
+            val match = nonDeprecated.firstOrNull {
                 it.id.contains(hint, ignoreCase = true) && !it.id.contains("thinking", ignoreCase = true)
             }
             if (match != null) return match.id
         }
-        return models.firstOrNull { it.supportsVision == true }?.id ?: models.first().id
+        return nonDeprecated.firstOrNull { it.supportsVision == true }?.id ?: nonDeprecated.first().id
+    }
+
+    fun buildFallbackCandidates(
+        config: AiProviderConfig,
+        availableModels: List<AiModelOption>,
+        hadImage: Boolean,
+        maxCandidates: Int = 3
+    ): List<String> {
+        val candidates = linkedSetOf<String>()
+        val primary = config.effectiveModelId()
+        if (primary.isNotBlank()) candidates.add(primary)
+
+        val explicitFallback = config.effectiveFallbackModelId()
+        if (explicitFallback.isNotBlank()) candidates.add(explicitFallback)
+
+        if (config.provider == AiProvider.GEMINI && availableModels.isEmpty()) {
+            listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
+                .forEach { if (candidates.size < maxCandidates) candidates.add(it) }
+        }
+
+        while (candidates.size < maxCandidates) {
+            val next = pickRecommendedModel(
+                provider = config.provider,
+                models = availableModels,
+                excludeIds = candidates,
+                requireVision = hadImage
+            ) ?: break
+            candidates.add(next)
+        }
+        return candidates.toList().take(maxCandidates)
     }
 
     fun inferVisionFromModelId(lowerId: String): Boolean? = when {

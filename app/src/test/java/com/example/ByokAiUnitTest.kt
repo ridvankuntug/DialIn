@@ -2,8 +2,13 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AiErrorKind
 import com.example.ai.AiJsonParsers
+import com.example.ai.AiModelOption
 import com.example.ai.AiProvider
+import com.example.ai.AiProviderConfig
+import com.example.ai.ByokAiClient
+import com.example.ai.ByokAiException
 import com.example.ai.ByokKeyStore
 import com.example.ai.SecretCipher
 import com.example.data.model.Bean
@@ -96,7 +101,7 @@ class ByokAiUnitTest {
     }
 
     @Test
-    fun parseGeminiModels_filtersNonGenerateModelsAndPicksFlashDefault() {
+    fun parseGeminiModels_filtersImageGenAndDeprecatedWhenModernExist() {
         val raw = """
             {
               "models": [
@@ -106,13 +111,28 @@ class ByokAiUnitTest {
                   "supportedGenerationMethods": ["embedContent"]
                 },
                 {
-                  "name": "models/gemini-2.5-pro",
-                  "displayName": "Gemini 2.5 Pro",
+                  "name": "models/gemini-2.5-flash",
+                  "displayName": "Gemini 2.5 Flash",
                   "supportedGenerationMethods": ["generateContent"]
                 },
                 {
-                  "name": "models/gemini-2.5-flash",
-                  "displayName": "Gemini 2.5 Flash",
+                  "name": "models/gemini-2.5-flash-image-preview",
+                  "displayName": "Nano Banana",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash Lite",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-3.8-flash",
+                  "displayName": "Gemini 3.8 Flash",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-4-hydrogen",
+                  "displayName": "Gemini 4 Hydrogen",
                   "supportedGenerationMethods": ["generateContent"]
                 },
                 {
@@ -125,19 +145,25 @@ class ByokAiUnitTest {
         """.trimIndent()
 
         val models = AiJsonParsers.parseGeminiModels(raw)
-        assertEquals(2, models.size)
-        assertTrue(models.any { it.id == "gemini-2.5-flash" && it.supportsVision == true })
+        assertEquals(3, models.size)
         assertTrue(models.none { it.id.contains("embedding") || it.id.contains("imagen") })
-        assertEquals("gemini-2.5-flash", AiJsonParsers.pickRecommendedModel(AiProvider.GEMINI, models))
+        assertTrue(models.none { it.id.contains("image") || it.displayName.contains("Banana", ignoreCase = true) })
+        assertTrue(models.none { it.id == "gemini-2.5-flash" })
+        assertEquals("gemini-4-hydrogen", AiJsonParsers.pickRecommendedModel(AiProvider.GEMINI, models))
+        assertTrue(AiJsonParsers.isDeprecatedGeminiModel("gemini-2.5-flash"))
+        assertTrue(AiJsonParsers.isDeprecatedGeminiModel("models/gemini-1.5-pro"))
+        assertFalse(AiJsonParsers.isDeprecatedGeminiModel("gemini-3.8-flash"))
+        assertFalse(AiJsonParsers.isDeprecatedGeminiModel("gemini-4-hydrogen"))
     }
 
     @Test
-    fun parseOpenAiAndCustomModels_detectsVisionAndExcludesAudioTools() {
+    fun parseOpenAiAndCustomModels_detectsVisionAndExcludesImageAndAudioTools() {
         val openAiJson = """
             {
               "data": [
                 {"id": "whisper-1"},
                 {"id": "tts-1"},
+                {"id": "gpt-image-1"},
                 {"id": "gpt-4.1-mini"},
                 {"id": "gpt-4o"}
               ]
@@ -151,24 +177,87 @@ class ByokAiUnitTest {
             {
               "data": [
                 {
+                  "id": "google/nano-banana-pro",
+                  "name": "Nano Banana Pro",
+                  "architecture": {"modality": "text+image->image", "input_modalities": ["text", "image"], "output_modalities": ["image"]}
+                },
+                {
                   "id": "meta-llama/llama-3.3-70b-instruct",
                   "name": "Llama 3.3 70B",
                   "architecture": {"modality": "text->text", "input_modalities": ["text"]}
                 },
                 {
-                  "id": "google/gemini-2.5-flash",
-                  "name": "Gemini 2.5 Flash",
-                  "architecture": {"modality": "text+image->text", "input_modalities": ["text", "image"]}
+                  "id": "google/gemini-3.8-flash",
+                  "name": "Gemini 3.8 Flash",
+                  "architecture": {"modality": "text+image->text", "input_modalities": ["text", "image"], "output_modalities": ["text"]}
                 }
               ]
             }
         """.trimIndent()
         val customModels = AiJsonParsers.parseOpenAiModels(customJson, isCustomEndpoint = true)
         assertEquals(2, customModels.size)
+        assertTrue(customModels.none { it.id.contains("banana") })
         val llama = customModels.first { it.id.contains("llama") }
         val gem = customModels.first { it.id.contains("gemini") }
         assertFalse(llama.supportsVision ?: true)
         assertTrue(gem.supportsVision == true)
+    }
+
+    @Test
+    fun buildFallbackCandidates_respectsOrderAndVisionRequirement() {
+        val liveModels = listOf(
+            AiModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", supportsVision = true),
+            AiModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", supportsVision = true),
+            AiModelOption("gemma-3-27b", "Gemma 3 27B", supportsVision = false)
+        )
+        val cfg = AiProviderConfig(
+            provider = AiProvider.GEMINI,
+            apiKey = "AIzaKey",
+            modelId = "gemini-2.5-flash",
+            fallbackModelId = "gemini-3.5-flash-lite"
+        )
+        val candidates = AiJsonParsers.buildFallbackCandidates(
+            config = cfg,
+            availableModels = liveModels,
+            hadImage = true,
+            maxCandidates = 3
+        )
+        assertEquals(
+            listOf("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"),
+            candidates
+        )
+
+        val defaultOnly = AiJsonParsers.buildFallbackCandidates(
+            config = cfg.copy(fallbackModelId = ""),
+            availableModels = emptyList(),
+            hadImage = false,
+            maxCandidates = 3
+        )
+        assertEquals(
+            listOf("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"),
+            defaultOnly
+        )
+    }
+
+    @Test
+    fun clientFallbackRules_matchDeprecatedAndRetryableErrorsOnly() {
+        val client = ByokAiClient()
+        val deprecatedErr = client.mapHttpError(
+            provider = AiProvider.GEMINI,
+            status = 400,
+            rawBody = """{"error":{"message":"Model gemini-2.5-flash is deprecated and no longer available."}}""",
+            hadImage = false
+        )
+        assertEquals(AiErrorKind.MODEL_NOT_FOUND, deprecatedErr.kind)
+        assertTrue(client.isFallbackEligible(deprecatedErr, hadImage = false))
+        assertTrue(client.isFallbackEligible(ByokAiException(AiErrorKind.RATE_LIMIT, 429, "quota"), hadImage = false))
+        assertTrue(client.isFallbackEligible(ByokAiException(AiErrorKind.TIMEOUT, null, "timeout"), hadImage = false))
+        assertTrue(client.isFallbackEligible(ByokAiException(AiErrorKind.UNKNOWN, 503, "unavailable"), hadImage = false))
+        assertTrue(client.isFallbackEligible(ByokAiException(AiErrorKind.VISION_UNSUPPORTED, 400, "no vision"), hadImage = true))
+        assertFalse(client.isFallbackEligible(ByokAiException(AiErrorKind.VISION_UNSUPPORTED, 400, "no vision"), hadImage = false))
+        assertFalse(client.isFallbackEligible(ByokAiException(AiErrorKind.INVALID_KEY, 401, "bad key"), hadImage = false))
+        assertFalse(client.isFallbackEligible(ByokAiException(AiErrorKind.NETWORK, null, "offline"), hadImage = false))
+        assertFalse(client.isFallbackEligible(ByokAiException(AiErrorKind.UNKNOWN, 400, "bad"), hadImage = false))
     }
 
     @Test
@@ -187,15 +276,26 @@ class ByokAiUnitTest {
         val snap1 = store.saveProviderConfig(
             provider = AiProvider.GEMINI,
             apiKey = "AIzaTestSecret123",
-            modelId = "gemini-2.5-flash",
-            customBaseUrl = ""
+            modelId = "gemini-4-hydrogen",
+            customBaseUrl = "",
+            fallbackModelId = "gemini-3.8-flash"
         )
         assertEquals(AiProvider.GEMINI, snap1.activeProvider)
         assertEquals("AIzaTestSecret123", snap1.activeConfig().apiKey)
+        assertEquals("gemini-3.8-flash", snap1.activeConfig().fallbackModelId)
         assertTrue(snap1.activeConfig().isConfigured())
         // Verify raw SharedPreferences does NOT contain plaintext key
         val allValues = prefs.all.values.joinToString("|")
         assertFalse(allValues.contains("AIzaTestSecret123"))
+
+        val snapSameFallback = store.saveProviderConfig(
+            provider = AiProvider.GEMINI,
+            apiKey = "AIzaTestSecret123",
+            modelId = "gemini-4-hydrogen",
+            customBaseUrl = "",
+            fallbackModelId = "gemini-4-hydrogen"
+        )
+        assertEquals("", snapSameFallback.activeConfig().fallbackModelId)
 
         val snap2 = store.saveProviderConfig(
             provider = AiProvider.OPENAI_COMPATIBLE,
@@ -213,6 +313,7 @@ class ByokAiUnitTest {
         // Clearing removes only that provider
         val snap4 = store.clearProviderConfig(AiProvider.GEMINI)
         assertEquals("", snap4.configsByProvider[AiProvider.GEMINI]?.apiKey)
+        assertEquals("", snap4.configsByProvider[AiProvider.GEMINI]?.fallbackModelId)
         assertEquals("sk-or-test-456", snap4.configsByProvider[AiProvider.OPENAI_COMPATIBLE]?.apiKey)
     }
 }
