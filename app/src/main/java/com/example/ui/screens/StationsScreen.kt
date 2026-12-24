@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DialInEngine
@@ -95,9 +97,15 @@ fun StationsScreen(
     ) -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
-    var showCreate by remember { mutableStateOf(false) }
-    var editingStation by remember { mutableStateOf<BrewStation?>(null) }
-    var deletingStation by remember { mutableStateOf<BrewStation?>(null) }
+    var showCreate by rememberSaveable { mutableStateOf(false) }
+    var editingStationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingStationId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingStation = remember(editingStationId, stations) {
+        editingStationId?.let { id -> stations.firstOrNull { it.id == id } }
+    }
+    val deletingStation = remember(deletingStationId, stations) {
+        deletingStationId?.let { id -> stations.firstOrNull { it.id == id } }
+    }
     val displayedStation = remember(stations, activeStationId) {
         stations.firstOrNull { it.id == activeStationId } ?: stations.firstOrNull()
     }
@@ -152,8 +160,8 @@ fun StationsScreen(
                     station = displayedStation,
                     linkedBeanCount = linkedCount,
                     onResetMaintenance = { type -> onResetMaintenance(displayedStation.id, type) },
-                    onEdit = { editingStation = displayedStation },
-                    onDelete = { deletingStation = displayedStation }
+                    onEdit = { editingStationId = displayedStation.id },
+                    onDelete = { deletingStationId = displayedStation.id }
                 )
             }
             if (stations.size > 1) {
@@ -174,7 +182,7 @@ fun StationsScreen(
             existing = editingStation,
             onDismiss = {
                 showCreate = false
-                editingStation = null
+                editingStationId = null
             },
             onError = onShowMessage,
             onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData ->
@@ -192,14 +200,14 @@ fun StationsScreen(
                     photoData
                 )
                 showCreate = false
-                editingStation = null
+                editingStationId = null
             }
         )
     }
 
     deletingStation?.let { station ->
         AlertDialog(
-            onDismissRequest = { deletingStation = null },
+            onDismissRequest = { deletingStationId = null },
             containerColor = EspressoSurface,
             title = { Text(stringResource(R.string.stations_delete_title)) },
             text = { Text(stringResource(R.string.stations_delete_message, station.name)) },
@@ -207,7 +215,7 @@ fun StationsScreen(
                 Button(
                     onClick = {
                         onDeleteStation(station.id)
-                        deletingStation = null
+                        deletingStationId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn),
                     modifier = Modifier.testTag("confirm_delete_station_button")
@@ -216,7 +224,7 @@ fun StationsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingStation = null }) {
+                TextButton(onClick = { deletingStationId = null }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -460,27 +468,35 @@ private fun StationFormDialog(
     onError: (String) -> Unit,
     onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String, String) -> Unit
 ) {
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: BrewMethod.ESPRESSO) }
-    var machineName by remember(existing) { mutableStateOf(existing?.machineName.orEmpty()) }
-    var grinderName by remember(existing) { mutableStateOf(existing?.grinderName.orEmpty()) }
-    var grindUnit by remember(existing) { mutableStateOf(existing?.grindUnitEnum() ?: GrindUnit.CLICK) }
-    var thresholdText by remember(existing) {
+    val formKey = existing?.id ?: "new_station"
+    var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
+    var methodName by rememberSaveable(formKey) {
+        mutableStateOf((existing?.methodEnum() ?: BrewMethod.ESPRESSO).name)
+    }
+    val method = BrewMethod.entries.firstOrNull { it.name == methodName } ?: BrewMethod.ESPRESSO
+    var machineName by rememberSaveable(formKey) { mutableStateOf(existing?.machineName.orEmpty()) }
+    var grinderName by rememberSaveable(formKey) { mutableStateOf(existing?.grinderName.orEmpty()) }
+    var grindUnitName by rememberSaveable(formKey) {
+        mutableStateOf((existing?.grindUnitEnum() ?: GrindUnit.CLICK).name)
+    }
+    val grindUnit = GrindUnit.entries.firstOrNull { it.name == grindUnitName } ?: GrindUnit.CLICK
+    var thresholdText by rememberSaveable(formKey) {
         mutableStateOf((existing?.maintenanceThreshold ?: 50).toString())
     }
-    var descaleText by remember(existing) {
+    var descaleText by rememberSaveable(formKey) {
         mutableStateOf((existing?.descalingThreshold ?: 200).toString())
     }
-    var grinderCleanText by remember(existing) {
+    var grinderCleanText by rememberSaveable(formKey) {
         mutableStateOf((existing?.grinderCleanThreshold ?: 100).toString())
     }
-    var thresholdEdited by remember(existing) { mutableStateOf(existing != null) }
-    var descaleEdited by remember(existing) { mutableStateOf(existing != null) }
-    var photoId by remember(existing) { mutableStateOf(existing?.photoId.orEmpty()) }
-    var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
+    var thresholdEdited by rememberSaveable(formKey) { mutableStateOf(existing != null) }
+    var descaleEdited by rememberSaveable(formKey) { mutableStateOf(existing != null) }
+    var photoId by rememberSaveable(formKey) { mutableStateOf(existing?.photoId.orEmpty()) }
+    var photoData by rememberSaveable(formKey) { mutableStateOf(existing?.photoData.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         containerColor = EspressoSurface,
         title = {
             Text(
@@ -515,7 +531,7 @@ private fun StationFormDialog(
                         FilterChip(
                             selected = method == m,
                             onClick = {
-                                method = m
+                                methodName = m.name
                                 if (existing == null) {
                                     if (!thresholdEdited) {
                                         thresholdText = if (m == BrewMethod.FILTER) "0" else "50"
@@ -558,7 +574,7 @@ private fun StationFormDialog(
                     GrindUnit.entries.forEach { u ->
                         FilterChip(
                             selected = grindUnit == u,
-                            onClick = { grindUnit = u },
+                            onClick = { grindUnitName = u.name },
                             label = { Text(stringResource(u.labelRes), maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CopperContainer,

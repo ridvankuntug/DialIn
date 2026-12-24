@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ai.AiUsageResult
@@ -135,11 +137,24 @@ fun BeansScreen(
     onClearCoach: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
-    var methodFilter by remember { mutableStateOf<BrewMethod?>(null) }
-    var editingBean by remember { mutableStateOf<Bean?>(null) }
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var restockingBean by remember { mutableStateOf<Bean?>(null) }
-    var detailBean by remember { mutableStateOf<Bean?>(null) }
+    var methodFilterName by rememberSaveable { mutableStateOf<String?>(null) }
+    val methodFilter = methodFilterName?.let { name ->
+        BrewMethod.entries.firstOrNull { it.name == name }
+    }
+    var editingBeanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var restockingBeanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailBeanId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingBean = remember(editingBeanId, beans) {
+        editingBeanId?.let { id -> beans.firstOrNull { it.id == id } }
+    }
+    val restockingBean = remember(restockingBeanId, beans) {
+        restockingBeanId?.let { id -> beans.firstOrNull { it.id == id } }
+    }
+    val detailBean = remember(detailBeanId, beans) {
+        detailBeanId?.let { id -> beans.firstOrNull { it.id == id } }
+    }
 
     val sortedEspresso = remember(beans) {
         beans.filter { it.methodEnum() == BrewMethod.ESPRESSO }
@@ -184,7 +199,7 @@ fun BeansScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = methodFilter == null,
-                    onClick = { methodFilter = null },
+                    onClick = { methodFilterName = null },
                     label = { Text(stringResource(R.string.beans_filter_all)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = CopperContainer,
@@ -195,7 +210,7 @@ fun BeansScreen(
                 BrewMethod.entries.forEach { method ->
                     FilterChip(
                         selected = methodFilter == method,
-                        onClick = { methodFilter = method },
+                        onClick = { methodFilterName = method.name },
                         label = { Text(stringResource(method.labelRes)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CopperContainer,
@@ -264,9 +279,9 @@ fun BeansScreen(
                             stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
                             estimatedDaysLeft = estDays,
-                            onOpenDetail = { detailBean = bean },
-                            onRestock = { restockingBean = bean },
-                            onEdit = { editingBean = bean }
+                            onOpenDetail = { detailBeanId = bean.id },
+                            onRestock = { restockingBeanId = bean.id },
+                            onEdit = { editingBeanId = bean.id }
                         )
                     }
                 }
@@ -291,9 +306,9 @@ fun BeansScreen(
                             stationName = stations.firstOrNull { it.id == bean.stationId }?.name,
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
                             estimatedDaysLeft = estDays,
-                            onOpenDetail = { detailBean = bean },
-                            onRestock = { restockingBean = bean },
-                            onEdit = { editingBean = bean }
+                            onOpenDetail = { detailBeanId = bean.id },
+                            onRestock = { restockingBeanId = bean.id },
+                            onEdit = { editingBeanId = bean.id }
                         )
                     }
                 }
@@ -325,10 +340,10 @@ fun BeansScreen(
             onClearCoach = onClearCoach,
             onDismiss = {
                 onClearCoach()
-                detailBean = null
+                detailBeanId = null
             },
-            onRestock = { restockingBean = fresh },
-            onEdit = { editingBean = fresh },
+            onRestock = { restockingBeanId = fresh.id },
+            onEdit = { editingBeanId = fresh.id },
             onUnpinSweetSpot = onUnpinSweetSpot
         )
     }
@@ -345,7 +360,7 @@ fun BeansScreen(
             onScanBeanLabel = onScanBeanLabel,
             onDismiss = {
                 showCreateDialog = false
-                editingBean = null
+                editingBeanId = null
             },
             onError = onShowMessage,
             onSave = { name, roaster, method, stationId, roastDate, weight, degassing, notes, region, variety, process, altitude, photoId, photoData, remainingG ->
@@ -368,7 +383,7 @@ fun BeansScreen(
                     remainingG
                 )
                 showCreateDialog = false
-                editingBean = null
+                editingBeanId = null
             }
         )
     }
@@ -377,10 +392,10 @@ fun BeansScreen(
     restockingBean?.let { bean ->
         RestockBeanDialog(
             bean = bean,
-            onDismiss = { restockingBean = null },
+            onDismiss = { restockingBeanId = null },
             onConfirm = { addedG, newDate ->
                 onRestockBean(bean.id, addedG, newDate)
-                restockingBean = null
+                restockingBeanId = null
             }
         )
     }
@@ -603,32 +618,40 @@ private fun BeanFormDialog(
     onSave: (String, String, BrewMethod, String?, String, Double, Int, List<String>, String, String, String, String, String, String, Double?) -> Unit
 ) {
     val context = LocalContext.current
-    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
-    var roaster by remember(existing) { mutableStateOf(existing?.roaster.orEmpty()) }
-    var method by remember(existing) { mutableStateOf(existing?.methodEnum() ?: defaultMethod) }
-    var stationId by remember(existing) { mutableStateOf(existing?.stationId ?: defaultStationId) }
-    var roastDate by remember(existing) { mutableStateOf(existing?.roastDate ?: DialInEngine.todayIso()) }
-    var weightText by remember(existing) {
+    val formKey = existing?.id ?: "new_bean"
+    var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
+    var roaster by rememberSaveable(formKey) { mutableStateOf(existing?.roaster.orEmpty()) }
+    var methodName by rememberSaveable(formKey) {
+        mutableStateOf((existing?.methodEnum() ?: defaultMethod).name)
+    }
+    val method = BrewMethod.entries.firstOrNull { it.name == methodName } ?: defaultMethod
+    var stationId by rememberSaveable(formKey) { mutableStateOf(existing?.stationId ?: defaultStationId) }
+    var roastDate by rememberSaveable(formKey) { mutableStateOf(existing?.roastDate ?: DialInEngine.todayIso()) }
+    var weightText by rememberSaveable(formKey) {
         mutableStateOf(DialInEngine.formatNumber(existing?.initialWeightG ?: 250.0))
     }
-    var remainingText by remember(existing) {
+    var remainingText by rememberSaveable(formKey) {
         mutableStateOf(DialInEngine.formatNumber(existing?.remainingWeightG ?: 250.0))
     }
-    var degassingText by remember(existing) { mutableStateOf((existing?.degassingDays ?: 4).toString()) }
-    var region by remember(existing) { mutableStateOf(existing?.region.orEmpty()) }
-    var variety by remember(existing) { mutableStateOf(existing?.variety.orEmpty()) }
-    var process by remember(existing) { mutableStateOf(existing?.process.orEmpty()) }
-    var altitude by remember(existing) { mutableStateOf(existing?.altitude.orEmpty()) }
-    var photoId by remember(existing) { mutableStateOf(existing?.photoId.orEmpty()) }
-    var photoData by remember(existing) { mutableStateOf(existing?.photoData.orEmpty()) }
-    var notes by remember(existing) { mutableStateOf(existing?.expectedTastingNotes?.toSet() ?: emptySet()) }
-    var scanStatusMsg by remember { mutableStateOf<String?>(null) }
-    var scanErrorMsg by remember { mutableStateOf<String?>(null) }
+    var degassingText by rememberSaveable(formKey) { mutableStateOf((existing?.degassingDays ?: 4).toString()) }
+    var region by rememberSaveable(formKey) { mutableStateOf(existing?.region.orEmpty()) }
+    var variety by rememberSaveable(formKey) { mutableStateOf(existing?.variety.orEmpty()) }
+    var process by rememberSaveable(formKey) { mutableStateOf(existing?.process.orEmpty()) }
+    var altitude by rememberSaveable(formKey) { mutableStateOf(existing?.altitude.orEmpty()) }
+    var photoId by rememberSaveable(formKey) { mutableStateOf(existing?.photoId.orEmpty()) }
+    var photoData by rememberSaveable(formKey) { mutableStateOf(existing?.photoData.orEmpty()) }
+    var notesList by rememberSaveable(formKey) {
+        mutableStateOf(ArrayList(existing?.expectedTastingNotes.orEmpty()))
+    }
+    val notes = notesList.toSet()
+    var scanStatusMsg by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var scanErrorMsg by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
 
     val matchingStations = stations.filter { it.methodEnum() == method }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         containerColor = EspressoSurface,
         title = {
             Text(stringResource(if (existing == null) R.string.beans_add else R.string.beans_edit_action))
@@ -664,7 +687,7 @@ private fun BeanFormDialog(
                         FilterChip(
                             selected = method == m,
                             onClick = {
-                                method = m
+                                methodName = m.name
                                 if (stations.none { it.id == stationId && it.methodEnum() == m }) stationId = null
                             },
                             label = { Text(stringResource(m.labelRes)) },
@@ -834,7 +857,7 @@ private fun BeanFormDialog(
                                     scanned.name?.let { name = it }
                                     scanned.roaster?.let { roaster = it }
                                     scanned.method?.let { newMethod ->
-                                        method = newMethod
+                                        methodName = newMethod.name
                                         if (stations.none { it.id == stationId && it.methodEnum() == newMethod }) {
                                             stationId = null
                                         }
@@ -850,9 +873,9 @@ private fun BeanFormDialog(
                                     scanned.process?.let { process = it }
                                     scanned.altitude?.let { altitude = it }
                                     if (scanned.expectedTastingNotes.isNotEmpty()) {
-                                        notes = scanned.expectedTastingNotes
-                                            .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
-                                            .toSet()
+                                        notesList = ArrayList(
+                                            scanned.expectedTastingNotes.take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
+                                        )
                                     }
                                     scanStatusMsg = context.getString(
                                         R.string.ai_scan_label_success,
@@ -917,8 +940,9 @@ private fun BeanFormDialog(
                     selectedNotes = notes,
                     maxSelection = PerkUpFlavorCatalog.MAX_SELECTED_NOTES,
                     onToggle = { note ->
-                        notes = if (note in notes) notes - note
+                        val next = if (note in notes) notes - note
                         else (notes + note).take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES).toSet()
+                        notesList = ArrayList(next)
                     }
                 )
             }

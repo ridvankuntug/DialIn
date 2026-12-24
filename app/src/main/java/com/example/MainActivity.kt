@@ -70,6 +70,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -250,6 +251,20 @@ private fun AuthenticatedApp(
     val photoRequests by vm.photoRequestsState.collectAsStateWithLifecycle()
     val localPhotoVersion by vm.localPhotoChangeVersion.collectAsStateWithLifecycle()
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
+    var savedTabName by rememberSaveable { mutableStateOf(selectedTab.name) }
+    var tabRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val restored = MainTab.entries.firstOrNull { it.name == savedTabName }
+        if (restored != null && restored != vm.selectedTab.value) {
+            vm.selectTab(restored)
+        }
+        tabRestored = true
+    }
+    LaunchedEffect(selectedTab, tabRestored) {
+        if (tabRestored && vm.selectedTab.value == selectedTab) {
+            savedTabName = selectedTab.name
+        }
+    }
     val brewSubTab by vm.brewSubTab.collectAsStateWithLifecycle()
     val activeStationId by vm.activeStationId.collectAsStateWithLifecycle()
     val selectedBeanId by vm.selectedBeanId.collectAsStateWithLifecycle()

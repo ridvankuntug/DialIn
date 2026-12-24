@@ -31,6 +31,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -159,22 +160,24 @@ class DialInViewModel(
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
+    private val streamKeepAlive = SharingStarted.WhileSubscribed(120_000L)
+
     private val _profileState = repository.observeUserProfile()
         .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
         .unwrapFirestoreError("Profil yüklenemedi.")
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+        .stateIn(viewModelScope, streamKeepAlive, UiState.Loading)
     val profileState: StateFlow<UiState<UserProfile?>> = _profileState
 
     val myHouseholdsState: StateFlow<UiState<List<Household>>> = repository.observeMyHouseholds()
         .map<List<Household>, UiState<List<Household>>> { UiState.Success(it) }
         .unwrapFirestoreError("Ev listesi yüklenemedi.")
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+        .stateIn(viewModelScope, streamKeepAlive, UiState.Loading)
 
     val activeHouseholdId: StateFlow<String?> = _profileState
         .map { state ->
             (state as? UiState.Success)?.data?.activeHouseholdId?.takeIf { it.isNotBlank() }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+        .stateIn(viewModelScope, streamKeepAlive, null)
 
     private val _streamRefreshNonce = MutableStateFlow(0)
 
@@ -183,29 +186,28 @@ class DialInViewModel(
         _optimisticHousehold
     ) { serverHid, opt ->
         opt?.id ?: serverHid
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }.stateIn(viewModelScope, streamKeepAlive, null)
 
     private val activeStreamTarget: StateFlow<Pair<String?, Int>> = combine(
         effectiveHouseholdId,
         _streamRefreshNonce
     ) { hid, nonce -> hid to nonce }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null to 0)
+        .stateIn(viewModelScope, streamKeepAlive, null to 0)
 
-    val householdState: StateFlow<UiState<Household?>> = activeStreamTarget
-        .flatMapLatest { (hid, _) ->
-            if (hid.isNullOrBlank()) flowOf(UiState.Success(null))
-            else repository.observeHousehold(hid)
-                .retryOnTransientPermissionDenied()
-                .map<Household?, UiState<Household?>> { serverHouse ->
-                    if (serverHouse != null && serverHouse.id == _optimisticHousehold.value?.id && activeHouseholdId.value == serverHouse.id) {
-                        _optimisticHousehold.value = null
-                    }
-                    UiState.Success(serverHouse)
-                }
-                .onStart { emit(UiState.Loading) }
-                .unwrapFirestoreError("Ortak ev yüklenemedi.")
+    val householdState: StateFlow<UiState<Household?>> = observeHouseholdScoped(
+        emptyValue = null,
+        errorMessage = "Ortak ev yüklenemedi."
+    ) { hid ->
+        repository.observeHousehold(hid).map { serverHouse ->
+            if (serverHouse != null &&
+                serverHouse.id == _optimisticHousehold.value?.id &&
+                activeHouseholdId.value == serverHouse.id
+            ) {
+                _optimisticHousehold.value = null
+            }
+            serverHouse
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
     val membersState: StateFlow<List<HouseholdMember>> = activeStreamTarget
         .flatMapLatest { (hid, _) ->
@@ -218,55 +220,43 @@ class DialInViewModel(
                     emit(emptyList())
                 }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .stateIn(viewModelScope, streamKeepAlive, emptyList())
 
-    val stationsState: StateFlow<UiState<List<BrewStation>>> = activeStreamTarget
-        .flatMapLatest { (hid, _) ->
-            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeStations(hid)
-                .retryOnTransientPermissionDenied()
-                .map<List<BrewStation>, UiState<List<BrewStation>>> { list ->
-                    if (_activeStationId.value == null || list.none { it.id == _activeStationId.value }) {
-                        val savedId = selectionPreferences?.getLastStationId(userId, hid)
-                        _activeStationId.value = list.firstOrNull { it.id == savedId }?.id
-                            ?: list.firstOrNull()?.id
-                    }
-                    UiState.Success(list)
-                }
-                .onStart { emit(UiState.Loading) }
-                .unwrapFirestoreError("İstasyonlar yüklenemedi.")
+    val stationsState: StateFlow<UiState<List<BrewStation>>> = observeHouseholdScoped(
+        emptyValue = emptyList(),
+        errorMessage = "İstasyonlar yüklenemedi."
+    ) { hid ->
+        repository.observeStations(hid).map { list ->
+            if (_activeStationId.value == null || list.none { it.id == _activeStationId.value }) {
+                val savedId = selectionPreferences?.getLastStationId(userId, hid)
+                _activeStationId.value = list.firstOrNull { it.id == savedId }?.id
+                    ?: list.firstOrNull()?.id
+            }
+            list
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
-    val beansState: StateFlow<UiState<List<Bean>>> = activeStreamTarget
-        .flatMapLatest { (hid, _) ->
-            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeBeans(hid)
-                .retryOnTransientPermissionDenied()
-                .map<List<Bean>, UiState<List<Bean>>> { list ->
-                    if (_selectedBeanId.value == null || list.none { it.id == _selectedBeanId.value }) {
-                        val savedId = selectionPreferences?.getLastBeanId(userId, hid)
-                        _selectedBeanId.value = list.firstOrNull { it.id == savedId }?.id
-                            ?: list.firstOrNull { !it.isEmpty() }?.id
-                            ?: list.firstOrNull()?.id
-                    }
-                    UiState.Success(list)
-                }
-                .onStart { emit(UiState.Loading) }
-                .unwrapFirestoreError("Çekirdekler yüklenemedi.")
+    val beansState: StateFlow<UiState<List<Bean>>> = observeHouseholdScoped(
+        emptyValue = emptyList(),
+        errorMessage = "Çekirdekler yüklenemedi."
+    ) { hid ->
+        repository.observeBeans(hid).map { list ->
+            if (_selectedBeanId.value == null || list.none { it.id == _selectedBeanId.value }) {
+                val savedId = selectionPreferences?.getLastBeanId(userId, hid)
+                _selectedBeanId.value = list.firstOrNull { it.id == savedId }?.id
+                    ?: list.firstOrNull { !it.isEmpty() }?.id
+                    ?: list.firstOrNull()?.id
+            }
+            list
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
 
-    val brewLogsState: StateFlow<UiState<List<BrewLog>>> = activeStreamTarget
-        .flatMapLatest { (hid, _) ->
-            if (hid.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeBrewLogs(hid)
-                .retryOnTransientPermissionDenied()
-                .map<List<BrewLog>, UiState<List<BrewLog>>> { UiState.Success(it) }
-                .onStart { emit(UiState.Loading) }
-                .unwrapFirestoreError("Geçmiş kayıtlar yüklenemedi.")
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    val brewLogsState: StateFlow<UiState<List<BrewLog>>> = observeHouseholdScoped(
+        emptyValue = emptyList(),
+        errorMessage = "Geçmiş kayıtlar yüklenemedi."
+    ) { hid ->
+        repository.observeBrewLogs(hid)
+    }
 
     val devicesState: StateFlow<List<HouseholdDevice>> = activeStreamTarget
         .flatMapLatest { (hid, _) ->
@@ -279,7 +269,7 @@ class DialInViewModel(
                     emit(emptyList())
                 }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .stateIn(viewModelScope, streamKeepAlive, emptyList())
 
     val photoRelaysState: StateFlow<List<PhotoRelayDoc>> = activeStreamTarget
         .flatMapLatest { (hid, _) ->
@@ -292,7 +282,7 @@ class DialInViewModel(
                     emit(emptyList())
                 }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .stateIn(viewModelScope, streamKeepAlive, emptyList())
 
     val photoRequestsState: StateFlow<List<PhotoRequestDoc>> = activeStreamTarget
         .flatMapLatest { (hid, _) ->
@@ -305,7 +295,37 @@ class DialInViewModel(
                     emit(emptyList())
                 }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .stateIn(viewModelScope, streamKeepAlive, emptyList())
+
+    private fun <T> observeHouseholdScoped(
+        emptyValue: T,
+        errorMessage: String,
+        upstream: (String) -> Flow<T>
+    ): StateFlow<UiState<T>> {
+        var lastSuccessHid: String? = null
+        var lastSuccessState: UiState.Success<T>? = null
+        return activeStreamTarget
+            .flatMapLatest { (hid, _) ->
+                if (hid.isNullOrBlank()) {
+                    lastSuccessHid = null
+                    lastSuccessState = null
+                    flowOf(UiState.Success(emptyValue))
+                } else {
+                    val cached = if (lastSuccessHid == hid) lastSuccessState else null
+                    upstream(hid)
+                        .retryOnTransientPermissionDenied()
+                        .map<T, UiState<T>> { value ->
+                            val success = UiState.Success(value)
+                            lastSuccessHid = hid
+                            lastSuccessState = success
+                            success
+                        }
+                        .onStart { emit(cached ?: UiState.Loading) }
+                        .unwrapFirestoreError(errorMessage)
+                }
+            }
+            .stateIn(viewModelScope, streamKeepAlive, UiState.Loading)
+    }
 
     init {
         viewModelScope.launch {

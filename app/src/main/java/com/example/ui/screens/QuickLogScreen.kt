@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -214,12 +215,14 @@ fun QuickLogScreen(
         return
     }
 
-    var doseG by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 18.0 else 15.0) }
-    var yieldG by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 36.0 else 240.0) }
-    var timeSeconds by remember(method) { mutableIntStateOf(if (method == BrewMethod.ESPRESSO) 28 else 180) }
-    var ratioLocked by remember(method) { mutableStateOf(false) }
-    var targetRatio by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 2.0 else 16.0) }
-    var grindSetting by remember(activeStation.id) {
+    val stationKey = activeStation.id
+    val methodKey = method.name
+    var doseG by rememberSaveable(methodKey) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 18.0 else 15.0) }
+    var yieldG by rememberSaveable(methodKey) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 36.0 else 240.0) }
+    var timeSeconds by rememberSaveable(methodKey) { mutableIntStateOf(if (method == BrewMethod.ESPRESSO) 28 else 180) }
+    var ratioLocked by rememberSaveable(methodKey) { mutableStateOf(false) }
+    var targetRatio by rememberSaveable(methodKey) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 2.0 else 16.0) }
+    var grindSetting by rememberSaveable(stationKey) {
         mutableDoubleStateOf(
             when (grindUnit.wireValue) {
                 "micron" -> if (method == BrewMethod.ESPRESSO) 250.0 else 750.0
@@ -227,16 +230,17 @@ fun QuickLogScreen(
             }
         )
     }
-    var useTemp by remember(method) { mutableStateOf(method == BrewMethod.FILTER) }
-    var waterTempC by remember(method) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
-    var grindPhotoId by remember { mutableStateOf("") }
-    var grindPhotoData by remember { mutableStateOf("") }
-    var actualNotes by remember { mutableStateOf(setOf<String>()) }
-    var rating by remember { mutableIntStateOf(4) }
-    var notesText by remember { mutableStateOf("") }
-    var showTextParser by remember { mutableStateOf(false) }
-    var freeTextInput by remember { mutableStateOf("") }
-    var textParseError by remember { mutableStateOf<String?>(null) }
+    var useTemp by rememberSaveable(methodKey) { mutableStateOf(method == BrewMethod.FILTER) }
+    var waterTempC by rememberSaveable(methodKey) { mutableDoubleStateOf(if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoId by rememberSaveable { mutableStateOf("") }
+    var grindPhotoData by rememberSaveable { mutableStateOf("") }
+    var actualNotesList by rememberSaveable { mutableStateOf(ArrayList<String>()) }
+    val actualNotes = actualNotesList.toSet()
+    var rating by rememberSaveable { mutableIntStateOf(4) }
+    var notesText by rememberSaveable { mutableStateOf("") }
+    var showTextParser by rememberSaveable { mutableStateOf(false) }
+    var freeTextInput by rememberSaveable { mutableStateOf("") }
+    var textParseError by rememberSaveable { mutableStateOf<String?>(null) }
     var starterSuggestionBanner by remember { mutableStateOf<AiUsageResult<StarterRecipeSuggestion>?>(null) }
 
     LaunchedEffect(preloadedRecipe?.nonce) {
@@ -568,9 +572,11 @@ fun QuickLogScreen(
                                                 waterTempC = it
                                             }
                                             if (p.tastingNotes.isNotEmpty()) {
-                                                actualNotes = p.tastingNotes
-                                                    .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
-                                                    .toSet()
+                                                actualNotesList = ArrayList(
+                                                    p.tastingNotes
+                                                        .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
+                                                        .distinct()
+                                                )
                                             }
                                             p.rating?.let { rating = it }
                                             p.notes?.let { notesText = it }
@@ -1135,8 +1141,9 @@ fun QuickLogScreen(
                     expectedReference = selectedBean.expectedTastingNotes.toSet(),
                     maxSelection = PerkUpFlavorCatalog.MAX_SELECTED_NOTES,
                     onToggle = { note ->
-                        actualNotes = if (note in actualNotes) actualNotes - note
+                        val next = if (note in actualNotes) actualNotes - note
                         else (actualNotes + note).take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES).toSet()
+                        actualNotesList = ArrayList(next)
                     }
                 )
             }
@@ -1198,7 +1205,7 @@ fun QuickLogScreen(
                     rating,
                     notesText
                 )
-                actualNotes = emptySet()
+                actualNotesList = ArrayList()
                 rating = 4
                 notesText = ""
                 grindPhotoId = ""

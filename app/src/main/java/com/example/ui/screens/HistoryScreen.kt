@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DialInEngine
 import com.example.data.model.Bean
@@ -135,8 +137,14 @@ fun HistoryScreen(
     var beanFilterId by remember { mutableStateOf<String?>(null) }
     var minRating by remember { mutableIntStateOf(0) }
 
-    var editingLog by remember { mutableStateOf<BrewLog?>(null) }
-    var deletingLog by remember { mutableStateOf<BrewLog?>(null) }
+    var editingLogId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingLogId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingLog = remember(editingLogId, brewLogs) {
+        editingLogId?.let { id -> brewLogs.firstOrNull { it.id == id } }
+    }
+    val deletingLog = remember(deletingLogId, brewLogs) {
+        deletingLogId?.let { id -> brewLogs.firstOrNull { it.id == id } }
+    }
 
     val beanMap = remember(beans) { beans.associateBy { it.id } }
     val stationMap = remember(stations) { stations.associateBy { it.id } }
@@ -438,8 +446,8 @@ fun HistoryScreen(
                     isOwner = isOwner,
                     onTogglePin = { onToggleSweetSpot(log.beanId, log.id, !log.isPinnedSweetSpot) },
                     onUseRecipe = { onUseRecipe(log) },
-                    onEdit = { editingLog = log },
-                    onDelete = { deletingLog = log }
+                    onEdit = { editingLogId = log.id },
+                    onDelete = { deletingLogId = log.id }
                 )
             }
         }
@@ -447,7 +455,7 @@ fun HistoryScreen(
 
     deletingLog?.let { log ->
         AlertDialog(
-            onDismissRequest = { deletingLog = null },
+            onDismissRequest = { deletingLogId = null },
             containerColor = EspressoSurface,
             title = { Text(stringResource(R.string.history_delete_title)) },
             text = {
@@ -462,7 +470,7 @@ fun HistoryScreen(
                 Button(
                     onClick = {
                         onDeleteLog(log, true)
-                        deletingLog = null
+                        deletingLogId = null
                     },
                     modifier = Modifier.testTag("delete_restore_confirm")
                 ) {
@@ -474,14 +482,14 @@ fun HistoryScreen(
                     TextButton(
                         onClick = {
                             onDeleteLog(log, false)
-                            deletingLog = null
+                            deletingLogId = null
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = TerracottaWarn),
                         modifier = Modifier.testTag("delete_only_confirm")
                     ) {
                         Text(stringResource(R.string.history_delete_only))
                     }
-                    TextButton(onClick = { deletingLog = null }) {
+                    TextButton(onClick = { deletingLogId = null }) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 }
@@ -496,7 +504,7 @@ fun HistoryScreen(
             log = log,
             method = station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO,
             grindUnit = station?.grindUnitEnum() ?: GrindUnit.CLICK,
-            onDismiss = { editingLog = null },
+            onDismiss = { editingLogId = null },
             onError = onShowMessage,
             onSave = { dose, yield, time, grind, temp, clearTemp, photoId, photoData, notesList, rating, text ->
                 onUpdateLog(
@@ -514,7 +522,7 @@ fun HistoryScreen(
                     rating,
                     text
                 )
-                editingLog = null
+                editingLogId = null
             }
         )
     }
@@ -795,17 +803,19 @@ private fun EditBrewLogDialog(
     onError: (String) -> Unit,
     onSave: (Double, Double, Int, Double, Double?, Boolean, String, String, List<String>, Int, String) -> Unit
 ) {
-    var doseG by remember(log) { mutableDoubleStateOf(log.doseG) }
-    var yieldG by remember(log) { mutableDoubleStateOf(log.yieldG) }
-    var timeSeconds by remember(log) { mutableIntStateOf(log.timeSeconds) }
-    var grindSetting by remember(log) { mutableDoubleStateOf(log.grindSetting) }
-    var useTemp by remember(log) { mutableStateOf(log.waterTempC != null) }
-    var waterTempC by remember(log) { mutableDoubleStateOf(log.waterTempC ?: if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
-    var grindPhotoId by remember(log) { mutableStateOf(log.grindPhotoId) }
-    var grindPhotoData by remember(log) { mutableStateOf(log.grindPhotoData) }
-    var tastingNotes by remember(log) { mutableStateOf(log.tastingNotes.toSet()) }
-    var rating by remember(log) { mutableIntStateOf(log.rating) }
-    var notes by remember(log) { mutableStateOf(log.notes) }
+    val editKey = log.id
+    var doseG by rememberSaveable(editKey) { mutableDoubleStateOf(log.doseG) }
+    var yieldG by rememberSaveable(editKey) { mutableDoubleStateOf(log.yieldG) }
+    var timeSeconds by rememberSaveable(editKey) { mutableIntStateOf(log.timeSeconds) }
+    var grindSetting by rememberSaveable(editKey) { mutableDoubleStateOf(log.grindSetting) }
+    var useTemp by rememberSaveable(editKey) { mutableStateOf(log.waterTempC != null) }
+    var waterTempC by rememberSaveable(editKey) { mutableDoubleStateOf(log.waterTempC ?: if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
+    var grindPhotoId by rememberSaveable(editKey) { mutableStateOf(log.grindPhotoId) }
+    var grindPhotoData by rememberSaveable(editKey) { mutableStateOf(log.grindPhotoData) }
+    var tastingNotesList by rememberSaveable(editKey) { mutableStateOf(ArrayList(log.tastingNotes)) }
+    val tastingNotes = tastingNotesList.toSet()
+    var rating by rememberSaveable(editKey) { mutableIntStateOf(log.rating) }
+    var notes by rememberSaveable(editKey) { mutableStateOf(log.notes) }
 
     val ratio = DialInEngine.calculateRatio(doseG, yieldG)
     val inIdealRatio = if (method == BrewMethod.ESPRESSO) {
@@ -816,6 +826,7 @@ private fun EditBrewLogDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         containerColor = EspressoSurface,
         title = {
             Row(
@@ -927,8 +938,9 @@ private fun EditBrewLogDialog(
                     selectedNotes = tastingNotes,
                     maxSelection = PerkUpFlavorCatalog.MAX_SELECTED_NOTES,
                     onToggle = { n ->
-                        tastingNotes = if (n in tastingNotes) tastingNotes - n
+                        val next = if (n in tastingNotes) tastingNotes - n
                         else (tastingNotes + n).take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES).toSet()
+                        tastingNotesList = ArrayList(next)
                     }
                 )
                 StarRatingRow(rating = rating, onRatingChange = { rating = it })

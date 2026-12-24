@@ -441,7 +441,12 @@ fun PhotoAttachmentRow(
     val env = LocalDialInPhotoEnv.current
     var isEncoding by remember { mutableStateOf(false) }
     var inlineError by remember { mutableStateOf<String?>(null) }
-    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("dialin_pending_camera", Context.MODE_PRIVATE)
+    }
+    var pendingCameraPath by rememberSaveable(testTag) {
+        mutableStateOf(cameraPrefs.getString(testTag, null))
+    }
 
     val visualState = remember(photoId, legacyPhotoData, env.localVersion, env.relaysById, env.requestsById, env.localPhotoStore) {
         env.resolveState(photoId, legacyPhotoData)
@@ -502,8 +507,9 @@ fun PhotoAttachmentRow(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = TakePictureWithGrants()
     ) { success ->
-        val path = pendingCameraPath
+        val path = pendingCameraPath ?: cameraPrefs.getString(testTag, null)
         pendingCameraPath = null
+        cameraPrefs.edit().remove(testTag).apply()
         val file = path?.let(::File)
         if (success && file != null && file.exists() && file.length() > 0L) {
             processSelectedUri(Uri.fromFile(file), tempCameraFile = file)
@@ -520,10 +526,12 @@ fun PhotoAttachmentRow(
             val authority = "${context.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(context, authority, tempFile)
             pendingCameraPath = tempFile.absolutePath
+            cameraPrefs.edit().putString(testTag, tempFile.absolutePath).apply()
             cameraLauncher.launch(contentUri)
         }
         camResult.onFailure {
             pendingCameraPath = null
+            cameraPrefs.edit().remove(testTag).apply()
             reportError(context.getString(R.string.photo_camera_launch_error))
         }
     }
