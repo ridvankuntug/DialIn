@@ -126,16 +126,18 @@ fun StationsScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Button(
-                    onClick = { showCreate = true },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("add_station_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.stations_add))
+                if (displayedStation != null) {
+                    Button(
+                        onClick = { showCreate = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_station_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.stations_add))
+                    }
                 }
             }
         }

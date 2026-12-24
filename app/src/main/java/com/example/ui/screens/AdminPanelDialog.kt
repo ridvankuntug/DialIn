@@ -28,6 +28,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -87,6 +89,7 @@ fun AdminPanelDialog(
     var editingBrewLog by remember { mutableStateOf<Pair<String, BrewLog>?>(null) }
     var userSearchQuery by rememberSaveable { mutableStateOf("") }
     var houseSearchQuery by rememberSaveable { mutableStateOf("") }
+    var exportMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         vm.refresh(showLoading = snapshotState !is UiState.Success)
@@ -159,18 +162,58 @@ fun AdminPanelDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(
-                                onClick = { vm.shareJsonExport(context) },
-                                enabled = snapshotState is UiState.Success && !isBusy,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("admin_export_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = stringResource(R.string.admin_export_title),
-                                    tint = CopperLight
-                                )
+                            Box {
+                                IconButton(
+                                    onClick = { exportMenuExpanded = true },
+                                    enabled = snapshotState is UiState.Success && !isBusy,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("admin_export_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = stringResource(R.string.admin_export_title),
+                                        tint = CopperLight
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = exportMenuExpanded,
+                                    onDismissRequest = { exportMenuExpanded = false },
+                                    containerColor = EspressoSurface
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("JSON") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = null,
+                                                tint = CopperLight,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            exportMenuExpanded = false
+                                            vm.shareJsonExport(context)
+                                        },
+                                        modifier = Modifier.testTag("admin_export_json_item")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("CSV") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = null,
+                                                tint = CopperLight,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            exportMenuExpanded = false
+                                            vm.shareCsvExport(context)
+                                        },
+                                        modifier = Modifier.testTag("admin_export_csv_item")
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { vm.refresh(showLoading = false) },
@@ -314,10 +357,7 @@ fun AdminPanelDialog(
                             when (selectedSection) {
                                 AdminSection.OVERVIEW -> AdminOverviewSection(
                                     metrics = metrics,
-                                    onJumpToSection = { vm.selectSection(it) },
-                                    onCleanupRelays = { vm.cleanupExpiredRelays(context) },
-                                    onCleanupStaleDevices = { vm.cleanupStaleDevices(context) },
-                                    isBusy = isBusy
+                                    onJumpToSection = { vm.selectSection(it) }
                                 )
                                 AdminSection.USERS -> AdminUsersSection(
                                     snapshot = snapshot,
@@ -373,9 +413,7 @@ fun AdminPanelDialog(
                                     isBusy = isBusy,
                                     onSave = { enabled, msg, maint, minVer, blocked ->
                                         vm.saveAppConfig(context, enabled, msg, maint, minVer, blocked)
-                                    },
-                                    onExportJson = { vm.shareJsonExport(context) },
-                                    onExportCsv = { vm.shareCsvExport(context) }
+                                    }
                                 )
                             }
                         }

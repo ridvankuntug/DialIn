@@ -29,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
@@ -287,9 +286,7 @@ fun BeansScreen(
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
                             estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBeanId = bean.id },
-                            onRestock = { restockingBeanId = bean.id },
-                            onEdit = { editingBeanId = bean.id },
-                            onDelete = { deletingBeanId = bean.id }
+                            onRestock = { restockingBeanId = bean.id }
                         )
                     }
                 }
@@ -315,9 +312,7 @@ fun BeansScreen(
                             hasSweetSpot = brewLogs.any { it.beanId == bean.id && it.isPinnedSweetSpot },
                             estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBeanId = bean.id },
-                            onRestock = { restockingBeanId = bean.id },
-                            onEdit = { editingBeanId = bean.id },
-                            onDelete = { deletingBeanId = bean.id }
+                            onRestock = { restockingBeanId = bean.id }
                         )
                     }
                 }
@@ -462,9 +457,7 @@ private fun BeanCard(
     hasSweetSpot: Boolean,
     estimatedDaysLeft: Int?,
     onOpenDetail: () -> Unit,
-    onRestock: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onRestock: () -> Unit
 ) {
     val resting = remember(bean) { DialInEngine.calculateRestingStatus(bean) }
     val progress = if (bean.initialWeightG > 0.0) {
@@ -615,54 +608,20 @@ private fun BeanCard(
 
             TastingNoteReadOnlyPills(notes = bean.expectedTastingNotes)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            OutlinedButton(
+                onClick = onRestock,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restock_bean_${bean.id}")
             ) {
-                OutlinedButton(
-                    onClick = onRestock,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("restock_bean_${bean.id}")
-                ) {
-                    Text(
-                        text = stringResource(R.string.beans_restock_action),
-                        color = CopperLight,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                OutlinedButton(
-                    onClick = onEdit,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, EspressoBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.beans_edit_action),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDelete,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("delete_bean_${bean.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = stringResource(R.string.beans_delete_action),
-                        tint = TerracottaWarn,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.beans_restock_action),
+                    color = CopperLight,
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }

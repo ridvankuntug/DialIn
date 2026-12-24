@@ -351,35 +351,12 @@ fun AiSettingsCard(
             }
 
             if (fetchedModels.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = EspressoElevated,
-                    border = BorderStroke(1.dp, EspressoBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable { modelMenuExpanded = true }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ai_models_fetched_count, fetchedModels.size),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CopperLight
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDropDown,
-                            contentDescription = null,
-                            tint = CopperLight,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.ai_models_fetched_count, fetchedModels.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CopperLight,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
             val fallbackCandidates = remember(fetchedModels, modelInput) {

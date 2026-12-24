@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,12 +18,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -76,10 +77,7 @@ import java.util.Locale
 @Composable
 internal fun AdminOverviewSection(
     metrics: AdminOverviewMetrics,
-    onJumpToSection: (AdminSection) -> Unit,
-    onCleanupRelays: () -> Unit,
-    onCleanupStaleDevices: () -> Unit,
-    isBusy: Boolean
+    onJumpToSection: (AdminSection) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -102,9 +100,23 @@ internal fun AdminOverviewSection(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminKpiCard(stringResource(R.string.admin_metric_ai_errors), metrics.aiErrorCount.toString(), Modifier.weight(1f))
-                AdminKpiCard(stringResource(R.string.admin_metric_ai_fallbacks), metrics.aiFallbackCount.toString(), Modifier.weight(1f))
-                AdminKpiCard(stringResource(R.string.admin_tab_feedback), metrics.openFeedbackCount.toString(), Modifier.weight(1f))
+                AdminKpiCard(
+                    stringResource(R.string.admin_metric_ai_errors),
+                    metrics.aiErrorCount.toString(),
+                    Modifier.weight(1f),
+                    onClick = { onJumpToSection(AdminSection.LOGS) }
+                )
+                AdminKpiCard(
+                    stringResource(R.string.admin_metric_ai_fallbacks),
+                    metrics.aiFallbackCount.toString(),
+                    Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    stringResource(R.string.admin_tab_feedback),
+                    metrics.openFeedbackCount.toString(),
+                    Modifier.weight(1f),
+                    onClick = { onJumpToSection(AdminSection.FEEDBACK) }
+                )
             }
         }
         item {
@@ -126,76 +138,45 @@ internal fun AdminOverviewSection(
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_orphan_invites),
                     metrics.orphanInviteCodes.size.toString(),
-                    highlight = metrics.orphanInviteCodes.isNotEmpty()
+                    highlight = metrics.orphanInviteCodes.isNotEmpty(),
+                    onClick = { onJumpToSection(AdminSection.HOUSEHOLDS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_empty_houses),
                     metrics.emptyHouseholdsCount.toString(),
-                    highlight = metrics.emptyHouseholdsCount > 0
+                    highlight = metrics.emptyHouseholdsCount > 0,
+                    onClick = { onJumpToSection(AdminSection.HOUSEHOLDS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_expired_relays),
                     metrics.expiredRelaysCount.toString(),
-                    highlight = metrics.expiredRelaysCount > 0
+                    highlight = metrics.expiredRelaysCount > 0,
+                    onClick = { onJumpToSection(AdminSection.PHOTOS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_stale_devices),
                     metrics.staleDevicesCount60d.toString(),
-                    highlight = metrics.staleDevicesCount60d > 0
+                    highlight = metrics.staleDevicesCount60d > 0,
+                    onClick = { onJumpToSection(AdminSection.PHOTOS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_bean_anomalies),
                     metrics.beanAnomalies.size.toString(),
-                    highlight = metrics.beanAnomalies.isNotEmpty()
+                    highlight = metrics.beanAnomalies.isNotEmpty(),
+                    onClick = { onJumpToSection(AdminSection.HOUSEHOLDS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_maint_due),
                     metrics.maintenanceDueStations.toString(),
-                    highlight = metrics.maintenanceDueStations > 0
+                    highlight = metrics.maintenanceDueStations > 0,
+                    onClick = { onJumpToSection(AdminSection.HOUSEHOLDS) }
                 )
                 AdminKeyValueRow(
                     stringResource(R.string.admin_alert_legacy_photos),
                     metrics.legacyInlinePhotoCount.toString(),
-                    highlight = metrics.legacyInlinePhotoCount > 0
+                    highlight = metrics.legacyInlinePhotoCount > 0,
+                    onClick = { onJumpToSection(AdminSection.PHOTOS) }
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (metrics.expiredRelaysCount > 0) {
-                        OutlinedButton(
-                            onClick = onCleanupRelays,
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.admin_cleanup_relays), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (metrics.staleDevicesCount60d > 0) {
-                        OutlinedButton(
-                            onClick = onCleanupStaleDevices,
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text(stringResource(R.string.admin_cleanup_stale_devices), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                if (metrics.openFeedbackCount > 0 || metrics.aiErrorCount > 0) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (metrics.openFeedbackCount > 0) {
-                            OutlinedButton(
-                                onClick = { onJumpToSection(AdminSection.FEEDBACK) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text(stringResource(R.string.admin_tab_feedback), maxLines = 1) }
-                        }
-                        if (metrics.aiErrorCount > 0) {
-                            OutlinedButton(
-                                onClick = { onJumpToSection(AdminSection.LOGS) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text(stringResource(R.string.admin_tab_logs), maxLines = 1) }
-                        }
-                    }
-                }
             }
         }
         if (metrics.beanAnomalies.isNotEmpty()) {
@@ -695,9 +676,7 @@ internal fun AdminPhotosSection(
 internal fun AdminConfigSection(
     config: AppConfig?,
     isBusy: Boolean,
-    onSave: (bannerEnabled: Boolean, bannerMessage: String, maintenanceMode: Boolean, minVersion: String, blockedModelsRaw: String) -> Unit,
-    onExportJson: () -> Unit,
-    onExportCsv: () -> Unit
+    onSave: (bannerEnabled: Boolean, bannerMessage: String, maintenanceMode: Boolean, minVersion: String, blockedModelsRaw: String) -> Unit
 ) {
     val key = config?.updatedAt?.toDate()?.time ?: 0L
     var bannerEnabled by rememberSaveable(key) { mutableStateOf(config?.bannerEnabled == true) }
@@ -768,37 +747,25 @@ internal fun AdminConfigSection(
                 }
             }
         }
-        item {
-            AdminSectionCard(title = stringResource(R.string.admin_export_section_title)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onExportJson,
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("JSON")
-                    }
-                    OutlinedButton(
-                        onClick = onExportCsv,
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("CSV")
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
-private fun AdminKpiCard(label: String, value: String, modifier: Modifier = Modifier) {
+private fun AdminKpiCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val cardModifier = if (onClick != null) {
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    } else {
+        modifier
+    }
     Card(
-        modifier = modifier,
+        modifier = cardModifier,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = EspressoSurface),
         border = BorderStroke(1.dp, EspressoBorder)
@@ -836,15 +803,50 @@ internal fun AdminMiniStat(label: String, value: String) {
 }
 
 @Composable
-internal fun AdminKeyValueRow(label: String, value: String, highlight: Boolean = false) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun AdminKeyValueRow(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val rowModifier = if (onClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Row(
+        modifier = rowModifier,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Spacer(Modifier.width(8.dp))
         Text(
             value,
             style = DialInMonoStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
             color = if (highlight) AmberResting else MaterialTheme.colorScheme.onSurface
         )
+        if (onClick != null) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (highlight) AmberResting else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
