@@ -149,7 +149,7 @@
     <string name="log_zero_stock_warning">Out of stock; you can still log brews.</string>
     <string name="log_ratio_lock">Ratio Lock</string>
     <string name="log_ratio_locked_fmt">Locked (%1$s)</string>
-    <string name="log_ratio_unlock_hint">Editing yield manually unlocks automatically so you can track drift.</string>
+    <string name="log_ratio_unlock_hint">When Ratio Lock is on, editing either dose or yield automatically updates the other to keep the ratio.</string>
     <string name="log_recipe_loaded">Selected recipe loaded into form</string>
 
     <!-- Beans Screen -->

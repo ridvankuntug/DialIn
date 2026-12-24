@@ -47,6 +47,17 @@ object DialInEngine {
     fun calculateRatio(doseG: Double, yieldG: Double): Double =
         if (doseG > 0.0) yieldG / doseG else 0.0
 
+    fun calculateLockedYield(doseG: Double, targetRatio: Double): Double =
+        roundTo2((doseG * targetRatio).coerceIn(1.0, 3000.0))
+
+    fun calculateLockedDose(
+        yieldG: Double,
+        targetRatio: Double,
+        fallbackDoseG: Double = 0.5
+    ): Double =
+        if (targetRatio > 0.0) roundTo2((yieldG / targetRatio).coerceIn(0.5, 200.0))
+        else roundTo2(fallbackDoseG.coerceIn(0.5, 200.0))
+
     fun formatRatio(ratio: Double): String =
         if (ratio >= 10.0) String.format(Locale.US, "1:%.1f", ratio)
         else String.format(Locale.US, "1:%.2f", ratio)

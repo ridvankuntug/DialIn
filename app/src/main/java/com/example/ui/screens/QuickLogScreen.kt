@@ -856,7 +856,7 @@ fun QuickLogScreen(
             )
         }
 
-        // Target Ratio Lock Bar (manual yield edits always allowed & auto-unlock)
+        // Target Ratio Lock Bar (bidirectional: editing dose or yield updates the other to keep target ratio)
         val ratioPresets = remember(method) {
             if (method == BrewMethod.ESPRESSO) listOf(1.8, 2.0, 2.2, 2.5)
             else listOf(15.0, 16.0, 17.0)
@@ -880,7 +880,7 @@ fun QuickLogScreen(
                         if (next) {
                             val currentRatio = DialInEngine.calculateRatio(doseG, yieldG)
                             if (currentRatio > 0.0) targetRatio = DialInEngine.roundTo2(currentRatio)
-                            yieldG = DialInEngine.roundTo2((doseG * targetRatio).coerceIn(1.0, 3000.0))
+                            yieldG = DialInEngine.calculateLockedYield(doseG, targetRatio)
                         }
                     },
                     leadingIcon = {
@@ -917,7 +917,7 @@ fun QuickLogScreen(
                         onClick = {
                             targetRatio = preset
                             ratioLocked = true
-                            yieldG = DialInEngine.roundTo2((doseG * preset).coerceIn(1.0, 3000.0))
+                            yieldG = DialInEngine.calculateLockedYield(doseG, preset)
                         },
                         label = { Text("1:${DialInEngine.formatNumber(preset)}", maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -952,21 +952,21 @@ fun QuickLogScreen(
                 onValueChange = { nextDose ->
                     doseG = nextDose
                     if (ratioLocked) {
-                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                        yieldG = DialInEngine.calculateLockedYield(nextDose, targetRatio)
                     }
                 },
                 onDecrement = {
                     val nextDose = DialInEngine.roundTo2(max(0.5, doseG - 0.5))
                     doseG = nextDose
                     if (ratioLocked) {
-                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                        yieldG = DialInEngine.calculateLockedYield(nextDose, targetRatio)
                     }
                 },
                 onIncrement = {
                     val nextDose = DialInEngine.roundTo2((doseG + 0.5).coerceAtMost(200.0))
                     doseG = nextDose
                     if (ratioLocked) {
-                        yieldG = DialInEngine.roundTo2((nextDose * targetRatio).coerceIn(1.0, 3000.0))
+                        yieldG = DialInEngine.calculateLockedYield(nextDose, targetRatio)
                     }
                 },
                 tagPrefix = "dose",
@@ -981,21 +981,23 @@ fun QuickLogScreen(
                 onValueChange = { nextYield ->
                     yieldG = nextYield
                     if (ratioLocked) {
-                        ratioLocked = false
+                        doseG = DialInEngine.calculateLockedDose(nextYield, targetRatio, doseG)
                     }
                 },
                 onDecrement = {
                     val step = if (method == BrewMethod.ESPRESSO) 1.0 else 10.0
-                    yieldG = DialInEngine.roundTo2(max(1.0, yieldG - step))
+                    val nextYield = DialInEngine.roundTo2(max(1.0, yieldG - step))
+                    yieldG = nextYield
                     if (ratioLocked) {
-                        ratioLocked = false
+                        doseG = DialInEngine.calculateLockedDose(nextYield, targetRatio, doseG)
                     }
                 },
                 onIncrement = {
                     val step = if (method == BrewMethod.ESPRESSO) 1.0 else 10.0
-                    yieldG = DialInEngine.roundTo2((yieldG + step).coerceAtMost(3000.0))
+                    val nextYield = DialInEngine.roundTo2((yieldG + step).coerceAtMost(3000.0))
+                    yieldG = nextYield
                     if (ratioLocked) {
-                        ratioLocked = false
+                        doseG = DialInEngine.calculateLockedDose(nextYield, targetRatio, doseG)
                     }
                 },
                 tagPrefix = "yield",

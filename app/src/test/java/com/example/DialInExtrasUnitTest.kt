@@ -109,4 +109,19 @@ class DialInExtrasUnitTest {
         assertTrue(v60GrinderOnly.needsGrinderClean())
         assertTrue(v60GrinderOnly.needsMaintenance())
     }
+
+    @Test
+    fun ratioLock_calculatesBidirectionalDoseAndYieldWithBounds() {
+        // Filter 1:16 -> increasing water to 320g updates dose to 20g
+        assertEquals(20.0, com.example.data.DialInEngine.calculateLockedDose(320.0, 16.0), 0.001)
+        assertEquals(14.38, com.example.data.DialInEngine.calculateLockedDose(230.0, 16.0), 0.001)
+        // Espresso 1:2 -> updating yield to 39g updates dose to 19.5g
+        assertEquals(19.5, com.example.data.DialInEngine.calculateLockedDose(39.0, 2.0), 0.001)
+        // Dose -> Yield direction
+        assertEquals(320.0, com.example.data.DialInEngine.calculateLockedYield(20.0, 16.0), 0.001)
+        // Clamping & zero-ratio guard
+        assertEquals(0.5, com.example.data.DialInEngine.calculateLockedDose(1.0, 16.0), 0.001)
+        assertEquals(200.0, com.example.data.DialInEngine.calculateLockedDose(3000.0, 2.0), 0.001)
+        assertEquals(18.0, com.example.data.DialInEngine.calculateLockedDose(40.0, 0.0, fallbackDoseG = 18.0), 0.001)
+    }
 }

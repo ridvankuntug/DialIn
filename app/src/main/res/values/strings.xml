@@ -149,7 +149,7 @@
     <string name="log_zero_stock_warning">Stok tükendi; yine de kayıt tutulabilir.</string>
     <string name="log_ratio_lock">Oran Kilidi</string>
     <string name="log_ratio_locked_fmt">Kilitli (%1$s)</string>
-    <string name="log_ratio_unlock_hint">Çıktıyı elle değiştirirsen kilit otomatik açılır ve sapma oranını görürsün.</string>
+    <string name="log_ratio_unlock_hint">Oran kilidi etkinken doz veya çıktıyı değiştirdiğinde diğeri seçili orana göre otomatik güncellenir.</string>
     <string name="log_recipe_loaded">Seçilen tarif forma yüklendi</string>
 
     <!-- Beans Screen -->
