@@ -14,6 +14,55 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Normalized crop rectangle expressed as fractions [0f..1f] of image width/height.
+ */
+data class NormalizedCropRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
+) {
+    fun normalized(): NormalizedCropRect {
+        val l = left.coerceIn(0f, 1f - MIN_SIZE)
+        val t = top.coerceIn(0f, 1f - MIN_SIZE)
+        val r = right.coerceIn(l + MIN_SIZE, 1f)
+        val b = bottom.coerceIn(t + MIN_SIZE, 1f)
+        return NormalizedCropRect(l, t, r, b)
+    }
+
+    fun isFullImage(): Boolean =
+        left <= 0.01f && top <= 0.01f && right >= 0.99f && bottom >= 0.99f
+
+    companion object {
+        const val MIN_SIZE = 0.12f
+        val FULL = NormalizedCropRect(0f, 0f, 1f, 1f)
+
+        /**
+         * Returns a centered crop rect matching [targetAspect] (width / height)
+         * for an image with dimensions [imageWidth] x [imageHeight].
+         */
+        fun centeredAspect(
+            imageWidth: Int,
+            imageHeight: Int,
+            targetAspect: Float
+        ): NormalizedCropRect {
+            if (imageWidth <= 0 || imageHeight <= 0 || targetAspect <= 0f) return FULL
+            val imageAspect = imageWidth.toFloat() / imageHeight.toFloat()
+            return if (imageAspect > targetAspect) {
+                val fracW = (targetAspect / imageAspect).coerceIn(MIN_SIZE, 1f)
+                val margin = (1f - fracW) / 2f
+                NormalizedCropRect(margin, 0f, 1f - margin, 1f)
+            } else {
+                val fracH = (imageAspect / targetAspect).coerceIn(MIN_SIZE, 1f)
+                val margin = (1f - fracH) / 2f
+                NormalizedCropRect(0f, margin, 1f, 1f - margin)
+            }
+        }
+    }
+}
 
 /**
  * Compresses Photo Picker & Camera images into compact JPEG payloads (< 185 KB base64)
@@ -23,6 +72,116 @@ object PhotoHelper {
 
     private const val DATA_URI_PREFIX = "data:image/jpeg;base64,"
     private const val MAX_BASE64_LENGTH = 185_000
+    private const val CROP_PREVIEW_MAX_DIM = 1600
+
+    /**
+     * Decodes a camera or gallery URI into an EXIF-oriented temporary JPEG file suitable
+     * for the in-app cropper (surviving orientation changes and avoiding holding raw 12 MP
+     * bitmaps in memory). Deletes [deleteSourceFile] afterward if provided.
+     */
+    suspend fun prepareCropTempFile(
+        context: Context,
+        uri: Uri,
+        deleteSourceFile: File? = null,
+        maxDimensionPx: Int = CROP_PREVIEW_MAX_DIM
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            runCatching {
+                val targetMaxDim = maxDimensionPx.coerceAtLeast(320)
+                val decoded = decodeScaledBitmap(context, uri, targetMaxDim)
+                val working = scaleDownIfNeeded(decoded, targetMaxDim)
+                if (working !== decoded) decoded.recycle()
+
+                val cropDir = File(context.cacheDir, "crop_pending").apply { mkdirs() }
+                val outFile = File(cropDir, "crop_${System.nanoTime()}.jpg")
+                try {
+                    outFile.outputStream().use { out ->
+                        check(working.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
+                            "Failed to write crop temp file"
+                        }
+                    }
+                } finally {
+                    working.recycle()
+                }
+                outFile
+            }
+        } finally {
+            deleteSourceFile?.let { file -> runCatching { file.delete() } }
+        }
+    }
+
+    suspend fun loadPreviewBitmapFromFile(
+        file: File,
+        maxDimensionPx: Int = CROP_PREVIEW_MAX_DIM
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() == 0L) return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val rawMax = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sampleSize = 1
+            while (rawMax / sampleSize > maxDimensionPx * 2) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
+            val scaled = scaleDownIfNeeded(decoded, maxDimensionPx)
+            if (scaled !== decoded) decoded.recycle()
+            scaled
+        }.getOrNull()
+    }
+
+    suspend fun encodeCroppedFileToJpegBytes(
+        file: File,
+        cropRect: NormalizedCropRect,
+        rotationDegrees: Int = 0,
+        maxDimensionPx: Int = 720
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(file.exists() && file.length() > 0L) { "Crop source file missing" }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath)
+                ?: error("Failed to decode crop source file")
+            try {
+                val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+                val rotated = if (normalizedRot != 0) {
+                    rotateBitmap(decoded, normalizedRot.toFloat())
+                } else {
+                    decoded
+                }
+                try {
+                    val cropped = cropBitmapNormalized(rotated, cropRect)
+                    try {
+                        encodeBitmapToJpegBytesInternal(cropped, maxDimensionPx)
+                    } finally {
+                        if (cropped !== rotated) cropped.recycle()
+                    }
+                } finally {
+                    if (rotated !== decoded) rotated.recycle()
+                }
+            } finally {
+                decoded.recycle()
+            }
+        }
+    }
+
+    fun cropBitmapNormalized(source: Bitmap, cropRect: NormalizedCropRect): Bitmap {
+        val norm = cropRect.normalized()
+        if (norm.isFullImage()) return source
+        val srcW = source.width
+        val srcH = source.height
+        val x = (norm.left * srcW).roundToInt().coerceIn(0, (srcW - 1).coerceAtLeast(0))
+        val y = (norm.top * srcH).roundToInt().coerceIn(0, (srcH - 1).coerceAtLeast(0))
+        val w = ((norm.right - norm.left) * srcW).roundToInt().coerceIn(1, srcW - x)
+        val h = ((norm.bottom - norm.top) * srcH).roundToInt().coerceIn(1, srcH - y)
+        return Bitmap.createBitmap(source, x, y, w, h)
+    }
+
+    fun rotateBitmap(source: Bitmap, degrees: Float): Bitmap {
+        val normalized = ((degrees % 360f) + 360f) % 360f
+        if (normalized == 0f) return source
+        val matrix = Matrix().apply { postRotate(normalized) }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    }
 
     suspend fun encodeUriToJpegBytes(
         context: Context,
@@ -30,13 +189,23 @@ object PhotoHelper {
         maxDimensionPx: Int = 720
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
-            val targetMaxDim = maxDimensionPx.coerceAtLeast(160)
-            val decoded = decodeScaledBitmap(context, uri, targetMaxDim)
-            var working = scaleDownIfNeeded(decoded, targetMaxDim)
-            if (working !== decoded) {
+            val decoded = decodeScaledBitmap(context, uri, maxDimensionPx.coerceAtLeast(160))
+            try {
+                encodeBitmapToJpegBytesInternal(decoded, maxDimensionPx)
+            } finally {
                 decoded.recycle()
             }
+        }
+    }
 
+    private fun encodeBitmapToJpegBytesInternal(
+        source: Bitmap,
+        maxDimensionPx: Int
+    ): ByteArray {
+        val targetMaxDim = maxDimensionPx.coerceAtLeast(160)
+        var working = scaleDownIfNeeded(source, targetMaxDim)
+        val ownsInitialWorking = working !== source
+        try {
             var jpegBytes = compressToJpegBudget(working)
             var attempt = 0
             while (base64LengthForBytes(jpegBytes.size) > MAX_BASE64_LENGTH && attempt < 6) {
@@ -45,17 +214,19 @@ object PhotoHelper {
                     .coerceAtLeast(160)
                 val smaller = scaleDownIfNeeded(working, nextDim)
                 if (smaller === working) break
-                working.recycle()
+                if (working !== source) working.recycle()
                 working = smaller
                 jpegBytes = compressToJpegBudget(working)
                 attempt++
             }
-            working.recycle()
-
             check(jpegBytes.isNotEmpty() && base64LengthForBytes(jpegBytes.size) <= MAX_BASE64_LENGTH) {
                 "Image exceeds relay size limit"
             }
-            jpegBytes
+            return jpegBytes
+        } finally {
+            if (working !== source || ownsInitialWorking) {
+                if (working !== source) working.recycle()
+            }
         }
     }
 

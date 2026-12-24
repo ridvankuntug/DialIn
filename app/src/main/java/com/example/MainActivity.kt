@@ -88,10 +88,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.ByokKeyStore
+import com.example.data.AdminRepository
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
 import com.example.data.LocalPhotoStore
 import com.example.data.SelectionPreferences
+import com.example.data.model.AdminAccess
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
@@ -99,6 +101,7 @@ import com.example.data.signOutFromApp
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialInPhotoEnv
 import com.example.ui.components.LocalDialInPhotoEnv
+import com.example.ui.screens.AdminPanelDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BeansScreen
 import com.example.ui.screens.BrewHubScreen
@@ -107,6 +110,8 @@ import com.example.ui.screens.HouseholdScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupWizardScreen
 import com.example.ui.screens.StationsScreen
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberResting
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
 import com.example.ui.theme.DialInTheme
@@ -114,6 +119,7 @@ import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoObsidian
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.TerracottaWarn
+import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AppUpdateViewModel
 import com.example.ui.viewmodel.ByokAiViewModel
 import com.example.ui.viewmodel.BrewSubTab
@@ -250,6 +256,17 @@ private fun AuthenticatedApp(
     val photoRelays by vm.photoRelaysState.collectAsStateWithLifecycle()
     val photoRequests by vm.photoRequestsState.collectAsStateWithLifecycle()
     val localPhotoVersion by vm.localPhotoChangeVersion.collectAsStateWithLifecycle()
+    val globalAppConfig by vm.globalAppConfigState.collectAsStateWithLifecycle()
+    LaunchedEffect(globalAppConfig?.blockedGeminiModels) {
+        aiVm.updateBlockedGeminiModels(globalAppConfig?.blockedGeminiModels.orEmpty())
+    }
+    val authUser = Firebase.auth.currentUser
+    val isAppAdmin = remember(authUser?.email, authUser?.isEmailVerified) {
+        AdminAccess.isAdmin(authUser?.email, authUser?.isEmailVerified == true)
+    }
+    var showAdminPanel by rememberSaveable { mutableStateOf(false) }
+    var dismissedBannerKey by rememberSaveable { mutableStateOf("") }
+    var dismissedMinVerKey by rememberSaveable { mutableStateOf("") }
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
     var savedTabName by rememberSaveable { mutableStateOf(selectedTab.name) }
     var tabRestored by remember { mutableStateOf(false) }
@@ -427,6 +444,90 @@ private fun AuthenticatedApp(
                                 onSelectStation = { vm.selectActiveStation(it) },
                                 onManageStations = { vm.selectTab(MainTab.STATIONS) }
                             )
+                            val cfg = globalAppConfig
+                            if (cfg != null) {
+                                val bannerKey = "${cfg.maintenanceMode}|${cfg.bannerEnabled}|${cfg.bannerMessage}"
+                                val showMaint = cfg.maintenanceMode
+                                val showBanner = cfg.bannerEnabled && cfg.bannerMessage.isNotBlank() && dismissedBannerKey != bannerKey
+                                if (showMaint || showBanner) {
+                                    Surface(
+                                        color = if (showMaint) AmberContainer else CopperContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (showMaint) AmberResting.copy(alpha = 0.5f) else CopperLight.copy(alpha = 0.4f)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (showMaint) {
+                                                    cfg.bannerMessage.ifBlank { stringResource(R.string.admin_maintenance_banner_default) }
+                                                } else {
+                                                    cfg.bannerMessage
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (showMaint) AmberResting else CopperLight,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (!showMaint) {
+                                                TextButton(
+                                                    onClick = { dismissedBannerKey = bannerKey },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Text(stringResource(R.string.action_close), color = CopperLight)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                val minVer = cfg.minRecommendedVersion.trim()
+                                if (cfg.isUpdateRecommended(BuildConfig.VERSION_NAME) && dismissedMinVerKey != minVer) {
+                                    Surface(
+                                        color = AmberContainer,
+                                        border = BorderStroke(1.dp, AmberResting.copy(alpha = 0.5f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.admin_min_version_banner, BuildConfig.VERSION_NAME, minVer),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = AmberResting,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = { updateVm.checkForUpdates(context, isManual = true) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text(stringResource(R.string.admin_update_now_action), color = AmberResting)
+                                            }
+                                            TextButton(
+                                                onClick = { dismissedMinVerKey = minVer },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text(stringResource(R.string.action_close), color = CopperLight)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (isBusy) {
                                 LinearProgressIndicator(
                                     modifier = Modifier
@@ -576,6 +677,9 @@ private fun AuthenticatedApp(
                                             onRestockBean = { beanId, addedG, newDate ->
                                                 vm.restockBean(context, beanId, addedG, newDate)
                                             },
+                                            onDeleteBean = { beanId ->
+                                                vm.deleteBean(context, beanId)
+                                            },
                                             onUnpinSweetSpot = { log ->
                                                 vm.toggleSweetSpot(context, log.beanId, log.id, false)
                                             },
@@ -663,6 +767,11 @@ private fun AuthenticatedApp(
                                         updateState = updateState,
                                         onCheckUpdates = { updateVm.checkForUpdates(context, isManual = true) },
                                         onOpenUpdateDialog = { updateVm.openUpdateDialog() },
+                                        isAppAdmin = isAppAdmin,
+                                        onOpenAdminPanel = { if (isAppAdmin) showAdminPanel = true },
+                                        onSubmitFeedback = { cat, msg, onDone ->
+                                            vm.submitFeedback(context, cat, msg, onDone)
+                                        },
                                         onSignOut = doSignOut,
                                         onShowMessage = { vm.emitMessage(it) }
                                     )
@@ -744,6 +853,20 @@ private fun AuthenticatedApp(
             }
         }
     }
+    }
+
+    if (isAppAdmin && showAdminPanel) {
+        val adminRepo = remember(context) { AdminRepository(context) }
+        val adminVm: AdminViewModel = viewModel(
+            key = "admin_$currentUserId",
+            factory = viewModelFactory {
+                initializer { AdminViewModel(adminRepo) }
+            }
+        )
+        AdminPanelDialog(
+            vm = adminVm,
+            onDismiss = { showAdminPanel = false }
+        )
     }
 
     // Deep-link confirmation dialog when user is already inside another household

@@ -29,10 +29,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -123,6 +125,7 @@ fun BeansScreen(
         remainingWeightG: Double?
     ) -> Unit,
     onRestockBean: (beanId: String, addedG: Double, newRoastDate: String) -> Unit,
+    onDeleteBean: (beanId: String) -> Unit = {},
     onUnpinSweetSpot: (BrewLog) -> Unit,
     isAiConfigured: Boolean = false,
     isScanningLabel: Boolean = false,
@@ -145,6 +148,7 @@ fun BeansScreen(
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var restockingBeanId by rememberSaveable { mutableStateOf<String?>(null) }
     var detailBeanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingBeanId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val editingBean = remember(editingBeanId, beans) {
         editingBeanId?.let { id -> beans.firstOrNull { it.id == id } }
@@ -154,6 +158,9 @@ fun BeansScreen(
     }
     val detailBean = remember(detailBeanId, beans) {
         detailBeanId?.let { id -> beans.firstOrNull { it.id == id } }
+    }
+    val deletingBean = remember(deletingBeanId, beans) {
+        deletingBeanId?.let { id -> beans.firstOrNull { it.id == id } }
     }
 
     val sortedEspresso = remember(beans) {
@@ -281,7 +288,8 @@ fun BeansScreen(
                             estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBeanId = bean.id },
                             onRestock = { restockingBeanId = bean.id },
-                            onEdit = { editingBeanId = bean.id }
+                            onEdit = { editingBeanId = bean.id },
+                            onDelete = { deletingBeanId = bean.id }
                         )
                     }
                 }
@@ -308,7 +316,8 @@ fun BeansScreen(
                             estimatedDaysLeft = estDays,
                             onOpenDetail = { detailBeanId = bean.id },
                             onRestock = { restockingBeanId = bean.id },
-                            onEdit = { editingBeanId = bean.id }
+                            onEdit = { editingBeanId = bean.id },
+                            onDelete = { deletingBeanId = bean.id }
                         )
                     }
                 }
@@ -344,6 +353,7 @@ fun BeansScreen(
             },
             onRestock = { restockingBeanId = fresh.id },
             onEdit = { editingBeanId = fresh.id },
+            onDelete = { deletingBeanId = fresh.id },
             onUnpinSweetSpot = onUnpinSweetSpot
         )
     }
@@ -399,6 +409,50 @@ fun BeansScreen(
             }
         )
     }
+
+    // Delete Confirmation Dialog
+    deletingBean?.let { bean ->
+        val linkedLogCount = remember(brewLogs, bean.id) {
+            brewLogs.count { it.beanId == bean.id }
+        }
+        AlertDialog(
+            onDismissRequest = { deletingBeanId = null },
+            containerColor = EspressoSurface,
+            title = { Text(stringResource(R.string.beans_delete_title)) },
+            text = {
+                Text(
+                    if (linkedLogCount > 0) {
+                        stringResource(R.string.beans_delete_message_with_logs, bean.name, linkedLogCount)
+                    } else {
+                        stringResource(R.string.beans_delete_message, bean.name)
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBean(bean.id)
+                        if (detailBeanId == bean.id) {
+                            onClearCoach()
+                            detailBeanId = null
+                        }
+                        if (editingBeanId == bean.id) editingBeanId = null
+                        if (restockingBeanId == bean.id) restockingBeanId = null
+                        deletingBeanId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn),
+                    modifier = Modifier.testTag("confirm_delete_bean_button")
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBeanId = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -409,7 +463,8 @@ private fun BeanCard(
     estimatedDaysLeft: Int?,
     onOpenDetail: () -> Unit,
     onRestock: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val resting = remember(bean) { DialInEngine.calculateRestingStatus(bean) }
     val progress = if (bean.initialWeightG > 0.0) {
@@ -591,6 +646,21 @@ private fun BeanCard(
                         text = stringResource(R.string.beans_edit_action),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                OutlinedButton(
+                    onClick = onDelete,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("delete_bean_${bean.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = stringResource(R.string.beans_delete_action),
+                        tint = TerracottaWarn,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

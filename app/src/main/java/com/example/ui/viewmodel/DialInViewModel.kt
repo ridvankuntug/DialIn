@@ -14,6 +14,7 @@ import com.example.data.MaintenanceNotificationHelper
 import com.example.data.MaintenanceType
 import com.example.data.PhotoSyncCoordinator
 import com.example.data.SelectionPreferences
+import com.example.data.model.AppConfig
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
@@ -96,6 +97,7 @@ enum class BusyAction {
     RESETTING_MAINTENANCE,
     SAVING_BEAN,
     RESTOCKING_BEAN,
+    DELETING_BEAN,
     SAVING_BREW,
     UPDATING_BREW,
     DELETING_BREW
@@ -172,6 +174,9 @@ class DialInViewModel(
         .map<List<Household>, UiState<List<Household>>> { UiState.Success(it) }
         .unwrapFirestoreError("Ev listesi yüklenemedi.")
         .stateIn(viewModelScope, streamKeepAlive, UiState.Loading)
+
+    val globalAppConfigState: StateFlow<AppConfig?> = repository.observeGlobalAppConfig()
+        .stateIn(viewModelScope, streamKeepAlive, null)
 
     val activeHouseholdId: StateFlow<String?> = _profileState
         .map { state ->
@@ -855,6 +860,36 @@ class DialInViewModel(
         }
     }
 
+    fun deleteBean(context: Context, beanId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        val oldPhotoId = (beansState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == beanId }?.photoId.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.DELETING_BEAN
+            val res = repository.deleteBean(hid, beanId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                if (oldPhotoId.isNotBlank()) {
+                    repository.cleanupPhotoArtifacts(hid, oldPhotoId)
+                    localPhotoStore?.deletePhoto(oldPhotoId)
+                }
+                if (_selectedBeanId.value == beanId) {
+                    val remaining = (beansState.value as? UiState.Success)?.data
+                        ?.filter { it.id != beanId }.orEmpty()
+                    val nextId = remaining.firstOrNull { !it.isEmpty() }?.id
+                        ?: remaining.firstOrNull()?.id
+                    _selectedBeanId.value = nextId
+                    selectionPreferences?.setLastBeanId(userId, hid, nextId)
+                }
+                emitMessage(context.getString(R.string.beans_deleted_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
     fun restockBean(context: Context, beanId: String, addedWeightG: Double, newRoastDate: String) {
         val hid = effectiveHouseholdId.value ?: return
         if (addedWeightG <= 0.0 || !DialInEngine.isValidIsoDate(newRoastDate)) {
@@ -1077,6 +1112,25 @@ class DialInViewModel(
                         else R.string.history_deleted_only
                     )
                 )
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun submitFeedback(
+        context: Context,
+        category: String,
+        message: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitFeedback(category, message)
+            _isBusy.value = false
+            res.onSuccess {
+                emitMessage(context.getString(R.string.feedback_sent_success))
+                onSuccess()
             }.onFailure {
                 emitMessage(context.getString(R.string.error_generic))
             }

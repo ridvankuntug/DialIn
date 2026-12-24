@@ -1,7 +1,11 @@
 package com.example.data
 
 import android.content.Context
+import android.os.Build
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.model.AppConfig
+import com.example.data.model.AppFeedbackItem
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
@@ -50,6 +54,10 @@ class DialInRepository(private val db: FirebaseFirestore) {
     )
 
     private val auth = Firebase.auth
+
+    init {
+        TelemetryRecorder.attach(db)
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -757,7 +765,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- Beans (NEVER deleted; restocked in place) ---
+    // --- Beans (restocked in place; deletable when added by mistake) ---
 
     fun observeBeans(householdId: String): Flow<List<Bean>> = flow {
         val uid = requireUserId()
@@ -862,6 +870,23 @@ class DialInRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBean(householdId: String, beanId: String): Result<Unit> {
+        val path = "households/$householdId/beans/$beanId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("beans").document(beanId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1200,18 +1225,41 @@ class DialInRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeGlobalAppConfig(): Flow<AppConfig?> = flow {
+        val uid = requireUserId()
+        val path = "appConfig/global"
+        emitAll(
+            db.collection("appConfig").document("global")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(AppConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(null)
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
     suspend fun registerActiveDevice(householdId: String, deviceId: String): Result<Unit> {
         val ref = db.collection("households").document(householdId)
             .collection("devices").document(deviceId)
         return try {
             val uid = requireUserId()
             val snap = ref.get().await()
+            val appVersion = BuildConfig.VERSION_NAME.take(32)
             if (!snap.exists()) {
                 ref.set(
                     mapOf(
                         "deviceId" to deviceId,
                         "uid" to uid,
                         "platform" to "android",
+                        "appVersion" to appVersion,
                         "lastSeenAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1220,6 +1268,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 ref.update(
                     mapOf(
                         "platform" to "android",
+                        "appVersion" to appVersion,
                         "lastSeenAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1579,4 +1628,42 @@ class DialInRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun submitFeedback(
+        category: String,
+        message: String
+    ): Result<Unit> = try {
+        val uid = requireUserId()
+        val user = auth.currentUser ?: throw IllegalStateException("No user")
+        val trimmed = message.trim()
+        require(trimmed.length in 3..1000) { "Feedback message must be 3..1000 chars" }
+        val safeCategory = when (category) {
+            AppFeedbackItem.CATEGORY_BUG,
+            AppFeedbackItem.CATEGORY_FEATURE,
+            AppFeedbackItem.CATEGORY_AI,
+            AppFeedbackItem.CATEGORY_OTHER -> category
+            else -> AppFeedbackItem.CATEGORY_OTHER
+        }
+        val docRef = db.collection("appFeedback").document()
+        val payload = hashMapOf<String, Any>(
+            "userId" to uid,
+            "userName" to currentDisplayName().take(80),
+            "category" to safeCategory,
+            "message" to trimmed,
+            "status" to AppFeedbackItem.STATUS_OPEN,
+            "appVersion" to BuildConfig.VERSION_NAME.take(32),
+            "deviceModel" to "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        user.email?.takeIf { it.isNotBlank() }?.let { payload["userEmail"] = it.take(160) }
+        docRef.set(payload).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "appFeedback")
+        Result.failure(e)
+    }
 }
+

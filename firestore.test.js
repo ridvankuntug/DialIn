@@ -321,8 +321,28 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
     })
   );
 
-  // Beans can NEVER be deleted
-  await assertFails(beanRef.delete());
+  // Outsider cannot delete bean; household member can delete a bean
+  await assertFails(
+    outsiderDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").delete()
+  );
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_temp").set({
+      name: "Yanlış Çekirdek",
+      roaster: "Test",
+      method: "ESPRESSO",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 250,
+      degassingDays: 4,
+      expectedTastingNotes: [],
+      restockCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_temp").delete()
+  );
 
   // Restock bean works
   await assertSucceeds(
@@ -470,9 +490,7 @@ test("Owner can atomically delete entire household including beans and member lo
   // Non-owner cannot delete household
   await assertFails(houseRef.delete());
 
-  // Owner cannot delete bean standalone without deleting the household
   const ownerHouseRef = ownerDb.collection("households").doc(HOUSE_ID);
-  await assertFails(ownerHouseRef.collection("beans").doc("bn_1").delete());
   // Owner cannot delete member's brew log standalone
   await assertFails(ownerHouseRef.collection("brewLogs").doc("lg_member").delete());
 
@@ -631,4 +649,226 @@ test("Devices, transient photoRelay, and photoRequests rules enforce household m
   await assertSucceeds(ownerHouse.collection("photoRequests").doc("ph_bean_1").delete());
 });
 
+test("Verified app admin has global audit/cleanup and appConfig write access; spoofed or regular users denied", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid_01", {
+    email: "RidvanKuntug@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const spoofedDb = testEnv.authenticatedContext("spoof_uid_02", {
+    email: "ridvankuntug@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const userDb = testEnv.authenticatedContext(MEMBER_UID, {
+    email: "other@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastTs(3000);
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+    await ctx.firestore().collection("users").doc(MEMBER_UID).set({
+      uid: MEMBER_UID,
+      displayName: "Barista B",
+      email: "other@example.com",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Verified admin can list global collections and delete orphan invite code
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertSucceeds(adminDb.collection("inviteCodes").get());
+  await assertSucceeds(adminDb.collection("households").get());
+  await assertSucceeds(
+    adminDb.collection("households").doc(HOUSE_ID).collection("members").get()
+  );
+
+  // Regular and unverified spoofed users are denied global lists
+  await assertFails(spoofedDb.collection("users").get());
+  await assertFails(spoofedDb.collection("inviteCodes").get());
+  await assertFails(spoofedDb.collection("households").get());
+  await assertFails(userDb.collection("users").get());
+  await assertFails(userDb.collection("inviteCodes").get());
+
+  // appConfig/global writable only by verified admin; readable by any signed-in user
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("global").set({
+      bannerEnabled: true,
+      bannerMessage: "Yeni sürüm yayında",
+      maintenanceMode: false,
+      minRecommendedVersion: "18.0",
+      blockedGeminiModels: ["gemini-2.5-flash"],
+      updatedBy: "RidvanKuntug@gmail.com",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(userDb.collection("appConfig").doc("global").get());
+  await assertFails(
+    userDb.collection("appConfig").doc("global").update({
+      bannerEnabled: false,
+      updatedAt: pastTs(500),
+    })
+  );
+  await assertFails(
+    spoofedDb.collection("appConfig").doc("global").update({
+      maintenanceMode: true,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Device registration supports optional appVersion
+  await assertSucceeds(
+    userDb.collection("households").doc(HOUSE_ID).collection("devices").doc("dev_ver_1").set({
+      deviceId: "dev_ver_1",
+      uid: MEMBER_UID,
+      platform: "android",
+      appVersion: "18.0",
+      lastSeenAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Co-admins, feedback inbox, telemetry, audit logs, and admin edits/invite rotation", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid_01", {
+    email: "RidvanKuntug@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const coAdminDb = testEnv.authenticatedContext("co_admin_99", {
+    email: "helper@example.com",
+    email_verified: true,
+  }).firestore();
+  const userDb = testEnv.authenticatedContext(MEMBER_UID, {
+    email: "other@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastTs(3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+    await ctx.firestore().collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").set({
+      name: "Etiyopya",
+      roaster: "Kavurucu",
+      method: "ESPRESSO",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 200,
+      degassingDays: 4,
+      expectedTastingNotes: [],
+      restockCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Feedback: signed-in user can create OPEN feedback, cannot list or update
+  await assertSucceeds(
+    userDb.collection("appFeedback").doc("fb_1").set({
+      userId: MEMBER_UID,
+      userName: "Barista B",
+      userEmail: "other@example.com",
+      category: "BUG",
+      message: "Test bug report message",
+      status: "OPEN",
+      appVersion: "18.0",
+      deviceModel: "Pixel 8",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(userDb.collection("appFeedback").get());
+  await assertFails(
+    userDb.collection("appFeedback").doc("fb_1").update({
+      status: "RESOLVED",
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Admin can list and resolve feedback
+  await assertSucceeds(adminDb.collection("appFeedback").get());
+  await assertSucceeds(
+    adminDb.collection("appFeedback").doc("fb_1").update({
+      status: "RESOLVED",
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Telemetry: signed-in user can create, cannot read/list
+  await assertSucceeds(
+    userDb.collection("appTelemetry").doc("ev_1").set({
+      type: "AI_FALLBACK",
+      source: "scan_bean_label",
+      provider: "GEMINI",
+      modelId: "gemini-3.8-flash",
+      fallbackFromModel: "gemini-2.5-flash",
+      appVersion: "18.0",
+      createdAt: now,
+    })
+  );
+  await assertFails(userDb.collection("appTelemetry").get());
+  await assertSucceeds(adminDb.collection("appTelemetry").get());
+
+  // Audit log: only admin can create/read
+  await assertFails(
+    userDb.collection("adminAuditLogs").doc("au_bad").set({
+      actorEmail: "other@example.com",
+      action: "TEST",
+      target: "x",
+      summary: "nope",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("adminAuditLogs").doc("au_1").set({
+      actorEmail: "RidvanKuntug@gmail.com",
+      action: "SAVE_CONFIG",
+      target: "appConfig/global",
+      summary: "Updated banner",
+      createdAt: now,
+    })
+  );
+
+  // Co-admin management: primary admin adds co_admin_99, who then gets admin access
+  await assertFails(
+    userDb.collection("admins").doc(MEMBER_UID).set({
+      uid: MEMBER_UID,
+      addedBy: "other@example.com",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admins").doc("co_admin_99").set({
+      uid: "co_admin_99",
+      email: "helper@example.com",
+      displayName: "Helper",
+      addedBy: "RidvanKuntug@gmail.com",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(coAdminDb.collection("appFeedback").get());
+
+  // Admin can edit bean & rotate household invite code
+  await assertSucceeds(
+    adminDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").update({
+      remainingWeightG: 250,
+      updatedAt: pastTs(400),
+    })
+  );
+  const rotate = adminDb.batch();
+  rotate.delete(adminDb.collection("inviteCodes").doc(INVITE_CODE));
+  rotate.set(adminDb.collection("inviteCodes").doc(NEW_CODE), {
+    householdId: HOUSE_ID,
+    householdName: "Ev Kahve Barı",
+    createdBy: "admin_uid_01",
+    createdAt: pastTs(300),
+  });
+  rotate.update(adminDb.collection("households").doc(HOUSE_ID), {
+    inviteCode: NEW_CODE,
+    updatedAt: pastTs(300),
+  });
+  await assertSucceeds(rotate.commit());
+
+  // Revoke co-admin
+  await assertSucceeds(adminDb.collection("admins").doc("co_admin_99").delete());
+  await assertFails(coAdminDb.collection("appFeedback").get());
+});

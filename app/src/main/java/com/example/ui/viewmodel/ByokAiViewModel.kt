@@ -21,9 +21,11 @@ import com.example.ai.ScannedBeanLabel
 import com.example.ai.StarterRecipeSuggestion
 import com.example.data.LocalPhotoStore
 import com.example.data.PhotoHelper
+import com.example.data.TelemetryRecorder
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewStation
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,8 +64,15 @@ data class ByokSettingsUiState(
 class ByokAiViewModel(
     private val keyStore: ByokKeyStore,
     private val localPhotoStore: LocalPhotoStore,
-    private val client: ByokAiClient = ByokAiClient()
+    private val blockedGeminiRef: AtomicReference<Set<String>> = AtomicReference(emptySet()),
+    private val client: ByokAiClient = ByokAiClient(
+        blockedGeminiModelsProvider = { blockedGeminiRef.get() }
+    )
 ) : ViewModel() {
+
+    fun updateBlockedGeminiModels(models: List<String>) {
+        blockedGeminiRef.set(models.map { it.trim() }.filter { it.isNotEmpty() }.toSet())
+    }
 
     private val _settingsState = MutableStateFlow(
         ByokSettingsUiState(snapshot = keyStore.getSnapshot())
@@ -201,6 +210,7 @@ class ByokAiViewModel(
                     onModelsDiscovered = { cacheDiscoveredModels(provider, it) }
                 )
                 res.onSuccess { usage ->
+                    recordAiSuccess("test_connection", usage)
                     val label = usage.displayModelLabel(context.getString(R.string.ai_fallback_used_suffix))
                     _settingsState.update {
                         it.copy(
@@ -210,6 +220,7 @@ class ByokAiViewModel(
                         )
                     }
                 }.onFailure { err ->
+                    recordAiFailure("test_connection", activeCfg, err)
                     _settingsState.update {
                         it.copy(
                             isTestingConnection = false,
@@ -277,6 +288,7 @@ class ByokAiViewModel(
                     onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
                 )
                 rawRes.onSuccess { usage ->
+                    recordAiSuccess("scan_bean_label", usage)
                     val parsed = runCatching { AiJsonParsers.parseScannedBeanLabel(usage.data) }
                     parsed.onSuccess { label ->
                         onResult(
@@ -293,6 +305,7 @@ class ByokAiViewModel(
                         onError(context.getString(R.string.ai_error_parse))
                     }
                 }.onFailure { err ->
+                    recordAiFailure("scan_bean_label", cfg, err)
                     onError(formatAiError(context, err))
                 }
             } catch (ce: CancellationException) {
@@ -333,6 +346,7 @@ class ByokAiViewModel(
                     onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
                 )
                 rawRes.onSuccess { usage ->
+                    recordAiSuccess("parse_brew_text", usage)
                     val parsed = runCatching { AiJsonParsers.parseBrewInput(usage.data, beans) }
                     parsed.onSuccess { brewInput ->
                         if (brewInput.filledFieldsCount() == 0) {
@@ -353,6 +367,7 @@ class ByokAiViewModel(
                         onError(context.getString(R.string.ai_error_parse))
                     }
                 }.onFailure { err ->
+                    recordAiFailure("parse_brew_text", cfg, err)
                     onError(formatAiError(context, err))
                 }
             } catch (ce: CancellationException) {
@@ -390,6 +405,7 @@ class ByokAiViewModel(
                     onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
                 )
                 rawRes.onSuccess { usage ->
+                    recordAiSuccess("starter_recipe", usage)
                     val parsed = runCatching { AiJsonParsers.parseStarterRecipe(usage.data, station.methodEnum()) }
                     parsed.onSuccess { starter ->
                         onResult(
@@ -406,6 +422,7 @@ class ByokAiViewModel(
                         onError(context.getString(R.string.ai_error_parse))
                     }
                 }.onFailure { err ->
+                    recordAiFailure("starter_recipe", cfg, err)
                     onError(formatAiError(context, err))
                 }
             } catch (ce: CancellationException) {
@@ -442,6 +459,7 @@ class ByokAiViewModel(
                     onModelsDiscovered = { cacheDiscoveredModels(cfg.provider, it) }
                 )
                 rawRes.onSuccess { usage ->
+                    recordAiSuccess("brew_coach", usage)
                     val parsed = runCatching { AiJsonParsers.parseCoachAdvice(usage.data) }
                     parsed.onSuccess { advice ->
                         _coachState.value = AiCoachUiState.Success(
@@ -458,6 +476,7 @@ class ByokAiViewModel(
                         _coachState.value = AiCoachUiState.Error(context.getString(R.string.ai_error_parse))
                     }
                 }.onFailure { err ->
+                    recordAiFailure("brew_coach", cfg, err)
                     _coachState.value = AiCoachUiState.Error(formatAiError(context, err))
                 }
             } catch (ce: CancellationException) {
@@ -475,6 +494,29 @@ class ByokAiViewModel(
 
     fun clearCoachState() {
         _coachState.value = AiCoachUiState.Idle
+    }
+
+    private fun recordAiSuccess(source: String, usage: AiUsageResult<String>) {
+        if (usage.usedFallback) {
+            TelemetryRecorder.recordAiFallback(
+                source = source,
+                provider = usage.provider.name,
+                fromModel = usage.originalModel.orEmpty(),
+                toModel = usage.reportedModel ?: usage.requestedModel
+            )
+        }
+    }
+
+    private fun recordAiFailure(source: String, cfg: AiProviderConfig, err: Throwable) {
+        val ex = err as? ByokAiException
+        TelemetryRecorder.recordAiError(
+            source = source,
+            provider = cfg.provider.name,
+            modelId = cfg.effectiveModelId(),
+            errorKind = ex?.kind?.name ?: AiErrorKind.UNKNOWN.name,
+            httpStatus = ex?.httpStatus,
+            detail = ex?.message ?: err.javaClass.simpleName
+        )
     }
 
     private fun formatAiError(context: Context, error: Throwable): String {

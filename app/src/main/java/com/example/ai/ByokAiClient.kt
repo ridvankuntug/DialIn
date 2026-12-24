@@ -39,7 +39,8 @@ class ByokAiClient(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val blockedGeminiModelsProvider: () -> Set<String> = { emptySet() }
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -81,7 +82,12 @@ class ByokAiClient(
                 }
 
                 when (config.provider) {
-                    AiProvider.GEMINI -> AiJsonParsers.parseGeminiModels(body)
+                    AiProvider.GEMINI -> {
+                        val blocked = blockedGeminiModelsProvider()
+                        AiJsonParsers.parseGeminiModels(body).filterNot {
+                            AiJsonParsers.isModelBlocked(it.id, blocked)
+                        }
+                    }
                     AiProvider.OPENAI -> AiJsonParsers.parseOpenAiModels(body, isCustomEndpoint = false)
                     AiProvider.OPENAI_COMPATIBLE -> AiJsonParsers.parseOpenAiModels(body, isCustomEndpoint = true)
                     AiProvider.ANTHROPIC -> AiJsonParsers.parseAnthropicModels(body)
@@ -142,12 +148,16 @@ class ByokAiClient(
 
         val hadImage = imageJpegBytes != null
         val primaryModel = config.effectiveModelId()
+        val blockedGemini = blockedGeminiModelsProvider()
+        val primaryWasBlocked = config.provider == AiProvider.GEMINI &&
+            AiJsonParsers.isModelBlocked(primaryModel, blockedGemini)
         val candidatesQueue = ArrayDeque(
             AiJsonParsers.buildFallbackCandidates(
                 config = config,
                 availableModels = availableModels,
                 hadImage = hadImage,
-                maxCandidates = MAX_FALLBACK_ATTEMPTS
+                maxCandidates = MAX_FALLBACK_ATTEMPTS,
+                blockedGeminiModels = blockedGemini
             )
         )
         val tried = linkedSetOf<String>()
@@ -170,10 +180,11 @@ class ByokAiClient(
                     maxTokens = maxTokens,
                     expectJsonObject = expectJsonObject
                 )
+                val fellBack = attemptIndex > 0 || primaryWasBlocked
                 return@withContext Result.success(
                     usage.copy(
-                        usedFallback = attemptIndex > 0,
-                        originalModel = if (attemptIndex > 0) primaryModel else null
+                        usedFallback = fellBack,
+                        originalModel = if (fellBack) primaryModel else null
                     )
                 )
             } catch (ce: CancellationException) {
@@ -199,7 +210,8 @@ class ByokAiClient(
                             config = config,
                             availableModels = discovered,
                             hadImage = hadImage,
-                            maxCandidates = MAX_FALLBACK_ATTEMPTS + tried.size
+                            maxCandidates = MAX_FALLBACK_ATTEMPTS + tried.size,
+                            blockedGeminiModels = blockedGemini
                         ).filter { candidate ->
                             candidate.lowercase(Locale.US) !in tried
                         }

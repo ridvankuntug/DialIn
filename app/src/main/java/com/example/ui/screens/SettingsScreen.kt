@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -52,6 +54,7 @@ import com.example.data.MaintenanceNotificationHelper
 import com.example.data.model.UserProfile
 import com.example.ui.components.AiSettingsCard
 import com.example.ui.components.AppUpdateCard
+import com.example.ui.components.FeedbackDialog
 import com.example.ui.components.MemberAvatar
 import com.example.ui.theme.CopperLight
 import com.example.ui.theme.EspressoBorder
@@ -76,10 +79,14 @@ fun SettingsScreen(
     updateState: AppUpdateState,
     onCheckUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
+    isAppAdmin: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
+    onSubmitFeedback: (category: String, message: String, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onSignOut: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    var showFeedbackDialog by remember { mutableStateOf(false) }
     var notificationsGranted by remember {
         mutableStateOf(MaintenanceNotificationHelper.hasNotificationPermission(context))
     }
@@ -142,6 +149,53 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Admin Panel Entry (strictly visible only to verified owner email)
+        if (isAppAdmin) {
+            item {
+                Surface(
+                    onClick = onOpenAdminPanel,
+                    shape = RoundedCornerShape(16.dp),
+                    color = EspressoSurface,
+                    border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("open_admin_panel_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = CopperLight
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.admin_panel_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CopperLight
+                            )
+                            Text(
+                                text = stringResource(R.string.admin_panel_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.admin_open_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CopperLight
+                        )
                     }
                 }
             }
@@ -299,6 +353,47 @@ fun SettingsScreen(
             )
         }
 
+        // Feedback / Bug Report
+        item {
+            Surface(
+                onClick = { showFeedbackDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                color = EspressoSurface,
+                border = BorderStroke(1.dp, EspressoBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("open_feedback_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Feedback, contentDescription = null, tint = CopperLight)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.feedback_entry_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.feedback_entry_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.feedback_send_action),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CopperLight
+                    )
+                }
+            }
+        }
+
         // Sign Out
         item {
             OutlinedButton(
@@ -322,5 +417,17 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showFeedbackDialog) {
+        FeedbackDialog(
+            isBusy = isBusy,
+            onDismiss = { showFeedbackDialog = false },
+            onSubmit = { cat, msg ->
+                onSubmitFeedback(cat, msg) {
+                    showFeedbackDialog = false
+                }
+            }
+        )
     }
 }

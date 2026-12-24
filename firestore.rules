@@ -12,6 +12,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAppAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.get('email_verified', false) == true &&
+          request.auth.token.get('email', '').lower() == 'ridvankuntug@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -109,8 +119,62 @@ service cloud.firestore {
       return data.deviceId is string && isValidId(data.deviceId) &&
              data.uid is string && isValidId(data.uid) &&
              data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 24 &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32)) &&
              isValidTimestamp(data.lastSeenAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppConfig(data) {
+      return data.bannerEnabled is bool &&
+             data.bannerMessage is string && data.bannerMessage.size() <= 240 &&
+             data.maintenanceMode is bool &&
+             data.minRecommendedVersion is string && data.minRecommendedVersion.size() <= 32 &&
+             data.blockedGeminiModels is list && data.blockedGeminiModels.size() <= 30 &&
+             (data.blockedGeminiModels.size() == 0 || data.blockedGeminiModels[0] is string) &&
+             data.updatedBy is string && data.updatedBy.size() <= 160 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminEntry(data) {
+      return data.uid is string && isValidId(data.uid) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             data.addedBy is string && data.addedBy.size() <= 160 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFeedback(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.userName is string && data.userName.size() <= 80 &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+             data.category in ['BUG', 'FEATURE', 'AI', 'OTHER'] &&
+             data.message is string && data.message.size() >= 3 && data.message.size() <= 1000 &&
+             data.status in ['OPEN', 'RESOLVED'] &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32)) &&
+             (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTelemetryEvent(data) {
+      return data.type in ['AI_ERROR', 'AI_FALLBACK', 'PHOTO_ERROR'] &&
+             data.source is string && data.source.size() >= 1 && data.source.size() <= 60 &&
+             (!('errorKind' in data) || (data.errorKind is string && data.errorKind.size() <= 48)) &&
+             (!('provider' in data) || (data.provider is string && data.provider.size() <= 32)) &&
+             (!('modelId' in data) || (data.modelId is string && data.modelId.size() <= 80)) &&
+             (!('fallbackFromModel' in data) || (data.fallbackFromModel is string && data.fallbackFromModel.size() <= 80)) &&
+             (!('httpStatus' in data) || (data.httpStatus is int && data.httpStatus >= 0 && data.httpStatus <= 999)) &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32)) &&
+             (!('detail' in data) || (data.detail is string && data.detail.size() <= 240)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorEmail is string && data.actorEmail.size() <= 160 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+             data.target is string && data.target.size() <= 160 &&
+             data.summary is string && data.summary.size() <= 300 &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidPhotoRelay(data) {
@@ -202,10 +266,70 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    // 1. Private User Profile (PII isolated to owner)
+    // 0. App Admin Registry, Global Config, Feedback, Telemetry & Audit Logs
+    match /admins/{uid} {
+      allow get: if (isSignedIn() && isValidId(uid) && request.auth.uid == uid) || isAppAdmin();
+      allow list: if isAppAdmin();
+      allow create: if isAppAdmin() &&
+                       isValidId(uid) &&
+                       incoming().uid == uid &&
+                       incoming().keys().hasAll(['uid', 'addedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+                       isValidAdminEntry(incoming());
+      allow update: if false;
+      allow delete: if isAppAdmin() && isValidId(uid);
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if isAppAdmin();
+      allow create, update: if isAppAdmin() &&
+                               configId == 'global' &&
+                               incoming().keys().hasAll(['bannerEnabled', 'bannerMessage', 'maintenanceMode', 'minRecommendedVersion', 'blockedGeminiModels', 'updatedAt', 'updatedBy']) &&
+                               incoming().keys().hasOnly(['bannerEnabled', 'bannerMessage', 'maintenanceMode', 'minRecommendedVersion', 'blockedGeminiModels', 'updatedAt', 'updatedBy']) &&
+                               isValidAppConfig(incoming());
+      allow delete: if isAppAdmin() && configId == 'global';
+    }
+
+    match /appFeedback/{feedbackId} {
+      allow get, list: if isAppAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(feedbackId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll(['userId', 'userName', 'category', 'message', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'userEmail', 'category', 'message', 'status', 'appVersion', 'deviceModel', 'createdAt', 'updatedAt']) &&
+                       isValidFeedback(incoming());
+      allow update: if isAppAdmin() &&
+                       isValidFeedback(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAppAdmin();
+    }
+
+    match /appTelemetry/{eventId} {
+      allow get, list, delete: if isAppAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll(['type', 'source', 'createdAt']) &&
+                       incoming().keys().hasOnly(['type', 'source', 'errorKind', 'provider', 'modelId', 'fallbackFromModel', 'httpStatus', 'appVersion', 'detail', 'createdAt']) &&
+                       isValidTelemetryEvent(incoming());
+      allow update: if false;
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list, delete: if isAppAdmin();
+      allow create: if isAppAdmin() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorEmail', 'action', 'target', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorEmail', 'action', 'target', 'summary', 'createdAt']) &&
+                       isValidAuditLog(incoming());
+      allow update: if false;
+    }
+
+    // 1. Private User Profile (PII isolated to owner; readable by verified app admin)
     match /users/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
-      allow list: if false;
+      allow get: if (isSignedIn() && isValidId(uid) && request.auth.uid == uid) || isAppAdmin();
+      allow list: if isAppAdmin();
 
       allow create: if isSignedIn() &&
                        isValidId(uid) &&
@@ -222,33 +346,39 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'activeHouseholdId', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow delete: if (isSignedIn() && isValidId(uid) && request.auth.uid == uid) || isAppAdmin();
     }
 
-    // 2. Invite Code Lookup (single-doc get only; no enumeration)
+    // 2. Invite Code Lookup (single-doc get only; admin can audit/cleanup)
     match /inviteCodes/{code} {
-      allow get: if isSignedIn() && isValidInviteCode(code);
-      allow list: if false;
+      allow get: if (isSignedIn() && isValidInviteCode(code)) || isAppAdmin();
+      allow list: if isAppAdmin();
 
       allow create: if isSignedIn() &&
                        isValidInviteCode(code) &&
                        incoming().keys().hasAll(['householdId', 'householdName', 'createdBy', 'createdAt']) &&
                        incoming().keys().hasOnly(['householdId', 'householdName', 'createdBy', 'createdAt']) &&
-                       incoming().createdBy == request.auth.uid &&
                        isValidInviteDoc(incoming()) &&
-                       getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid;
+                       (
+                         (
+                           incoming().createdBy == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid
+                         ) ||
+                         isAppAdmin()
+                       );
 
       allow update: if false;
 
-      allow delete: if isSignedIn() &&
+      allow delete: if (isSignedIn() &&
                        isValidInviteCode(code) &&
-                       (existing().createdBy == request.auth.uid || isHouseholdOwner(existing().householdId));
+                       (existing().createdBy == request.auth.uid || isHouseholdOwner(existing().householdId))) ||
+                       isAppAdmin();
     }
 
     // 3. Shared Household
     match /households/{householdId} {
-      allow get: if isSignedIn() && isValidId(householdId) && (request.auth.uid in existing().memberIds);
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds);
+      allow get: if (isSignedIn() && isValidId(householdId) && (request.auth.uid in existing().memberIds)) || isAppAdmin();
+      allow list: if (isSignedIn() && (request.auth.uid in resource.data.memberIds)) || isAppAdmin();
 
       allow create: if isSignedIn() &&
                        isValidId(householdId) &&
@@ -292,14 +422,21 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'memberIds', 'blockedIds', 'updatedAt'])
           )
         )
+      ) || (
+        isAppAdmin() &&
+        isValidId(householdId) &&
+        isValidHousehold(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'updatedAt'])
       );
 
-      allow delete: if isHouseholdOwner(householdId);
+      allow delete: if isHouseholdOwner(householdId) || isAppAdmin();
 
       // 3a. Public household member cards (NO email/PII)
       match /members/{uid} {
-        allow get: if isHouseholdMember(householdId) && isValidId(uid);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(uid)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isSignedIn() &&
                          isValidId(householdId) &&
@@ -319,16 +456,17 @@ service cloud.firestore {
                          incoming().joinedAt == existing().joinedAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl']);
 
-        allow delete: if isSignedIn() &&
+        allow delete: if (isSignedIn() &&
                          isValidId(householdId) &&
                          isValidId(uid) &&
-                         (uid == request.auth.uid || isHouseholdOwner(householdId));
+                         (uid == request.auth.uid || isHouseholdOwner(householdId))) ||
+                         isAppAdmin();
       }
 
       // 3b. Dynamic Brew Stations
       match /stations/{stationId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(stationId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(stationId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(stationId) &&
@@ -353,13 +491,13 @@ service cloud.firestore {
           )
         );
 
-        allow delete: if isHouseholdMember(householdId) && isValidId(stationId);
+        allow delete: if (isHouseholdMember(householdId) && isValidId(stationId)) || isAppAdmin();
       }
 
-      // 3c. Shared Coffee Beans (NEVER deleted; restocked in place)
+      // 3c. Shared Coffee Beans (restocked in place; household members can delete)
       match /beans/{beanId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(beanId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(beanId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(beanId) &&
@@ -367,28 +505,35 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'initialWeightG', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'photoId', 'photoData', 'restockCount', 'createdAt', 'updatedAt']) &&
                          isValidBean(incoming());
 
-        allow update: if (
-          isHouseholdMember(householdId) &&
-          isValidId(beanId) &&
-          isValidBean(incoming()) &&
-          incoming().createdAt == existing().createdAt &&
-          (
-            // Action: Edit bean metadata & manual remaining weight correction
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'photoId', 'photoData', 'updatedAt']) ||
-            // Action: Restock bean jar
-            incoming().diff(existing()).affectedKeys().hasOnly(['initialWeightG', 'remainingWeightG', 'roastDate', 'restockCount', 'updatedAt']) ||
-            // Action: Deduct / restore weight on brew log create or restore-delete
-            incoming().diff(existing()).affectedKeys().hasOnly(['remainingWeightG', 'updatedAt'])
-          )
-        );
+        allow update: if isValidId(beanId) &&
+                         isValidBean(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             isHouseholdMember(householdId) &&
+                             (
+                               // Action: Edit bean metadata & manual remaining weight correction
+                               incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'method', 'stationId', 'roastDate', 'remainingWeightG', 'degassingDays', 'expectedTastingNotes', 'region', 'variety', 'process', 'altitude', 'photoId', 'photoData', 'updatedAt']) ||
+                               // Action: Restock bean jar
+                               incoming().diff(existing()).affectedKeys().hasOnly(['initialWeightG', 'remainingWeightG', 'roastDate', 'restockCount', 'updatedAt']) ||
+                               // Action: Deduct / restore weight on brew log create or restore-delete
+                               incoming().diff(existing()).affectedKeys().hasOnly(['remainingWeightG', 'updatedAt'])
+                             )
+                           ) || (
+                             isAppAdmin() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roaster', 'initialWeightG', 'remainingWeightG', 'updatedAt'])
+                           )
+                         );
 
-        allow delete: if isOwnerDeletingHousehold(householdId);
+        allow delete: if (isHouseholdMember(householdId) && isValidId(beanId)) ||
+                         isOwnerDeletingHousehold(householdId) ||
+                         isAppAdmin();
       }
 
       // 3d. Shared Brew Logs (edit/delete strictly owner; pin Sweet Spot household-wide)
       match /brewLogs/{logId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(logId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(logId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(logId) &&
@@ -399,40 +544,45 @@ service cloud.firestore {
                          exists(/databases/$(database)/documents/households/$(householdId)/beans/$(incoming().beanId)) &&
                          exists(/databases/$(database)/documents/households/$(householdId)/stations/$(incoming().stationId));
 
-        allow update: if (
-          isHouseholdMember(householdId) &&
-          isValidId(logId) &&
-          isValidBrewLog(incoming()) &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
-          (
-            // Action: Author edits their own brew log
-            (existing().userId == request.auth.uid &&
-             incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
-            // Action: Household member pins/unpins Sweet Spot
-            incoming().diff(existing()).affectedKeys().hasOnly(['isPinnedSweetSpot', 'updatedAt'])
-          )
-        );
+        allow update: if isValidId(logId) &&
+                         isValidBrewLog(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             isHouseholdMember(householdId) &&
+                             (
+                               // Action: Author edits their own brew log
+                               (existing().userId == request.auth.uid &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
+                               // Action: Household member pins/unpins Sweet Spot
+                               incoming().diff(existing()).affectedKeys().hasOnly(['isPinnedSweetSpot', 'updatedAt'])
+                             )
+                           ) || (
+                             isAppAdmin() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'notes', 'isPinnedSweetSpot', 'updatedAt'])
+                           )
+                         );
 
-        allow delete: if isHouseholdMember(householdId) &&
+        allow delete: if (isHouseholdMember(householdId) &&
                          isValidId(logId) &&
                          (
                            existing().userId == request.auth.uid ||
                            isOwnerDeletingHousehold(householdId)
-                         );
+                         )) || isAppAdmin();
       }
 
       // 3e. Active Household Devices (for multi-device delivery ACKs & ghost protection)
       match /devices/{deviceId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(deviceId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(deviceId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(deviceId) &&
                          incoming().deviceId == deviceId &&
                          incoming().uid == request.auth.uid &&
                          incoming().keys().hasAll(['deviceId', 'uid', 'platform', 'lastSeenAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['deviceId', 'uid', 'platform', 'lastSeenAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['deviceId', 'uid', 'platform', 'appVersion', 'lastSeenAt', 'updatedAt']) &&
                          isValidDevice(incoming());
 
         allow update: if isHouseholdMember(householdId) &&
@@ -440,18 +590,19 @@ service cloud.firestore {
                          existing().uid == request.auth.uid &&
                          incoming().uid == existing().uid &&
                          incoming().deviceId == existing().deviceId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['platform', 'lastSeenAt', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['platform', 'appVersion', 'lastSeenAt', 'updatedAt']) &&
                          isValidDevice(incoming());
 
-        allow delete: if isHouseholdMember(householdId) &&
+        allow delete: if (isHouseholdMember(householdId) &&
                          isValidId(deviceId) &&
-                         (existing().uid == request.auth.uid || isHouseholdOwner(householdId));
+                         (existing().uid == request.auth.uid || isHouseholdOwner(householdId))) ||
+                         isAppAdmin();
       }
 
       // 3f. Transient Photo Relay (deleted once all active target devices ACK or 14d TTL expires)
       match /photoRelay/{photoId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(photoId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(photoId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(photoId) &&
@@ -472,13 +623,13 @@ service cloud.firestore {
                             incoming().diff(existing()).affectedKeys().hasOnly(['uploaderUid', 'uploaderDeviceId', 'dataUri', 'targetDeviceIds', 'ackedDeviceIds', 'expiresAtMs', 'updatedAt']))
                          );
 
-        allow delete: if isHouseholdMember(householdId) && isValidId(photoId);
+        allow delete: if (isHouseholdMember(householdId) && isValidId(photoId)) || isAppAdmin();
       }
 
       // 3g. Missing Photo Re-Upload Requests (claim lock + unavailable confirmation)
       match /photoRequests/{photoId} {
-        allow get: if isHouseholdMember(householdId) && isValidId(photoId);
-        allow list: if isHouseholdMember(householdId);
+        allow get: if (isHouseholdMember(householdId) && isValidId(photoId)) || isAppAdmin();
+        allow list: if isHouseholdMember(householdId) || isAppAdmin();
 
         allow create: if isHouseholdMember(householdId) &&
                          isValidId(photoId) &&
@@ -494,7 +645,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['requesterDeviceIds', 'status', 'claimDeviceId', 'claimExpiresAtMs', 'missingConfirmDeviceIds', 'updatedAt']);
 
-        allow delete: if isHouseholdMember(householdId) && isValidId(photoId);
+        allow delete: if (isHouseholdMember(householdId) && isValidId(photoId)) || isAppAdmin();
       }
     }
   }

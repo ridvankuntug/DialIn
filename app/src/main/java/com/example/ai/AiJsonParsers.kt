@@ -453,28 +453,43 @@ object AiJsonParsers {
         return nonDeprecated.firstOrNull { it.supportsVision == true }?.id ?: nonDeprecated.first().id
     }
 
+    fun isModelBlocked(modelId: String, blockedModels: Set<String>): Boolean {
+        if (blockedModels.isEmpty()) return false
+        val clean = modelId.trim().removePrefix("models/").lowercase(Locale.US)
+        return blockedModels.any { blocked ->
+            blocked.trim().removePrefix("models/").lowercase(Locale.US) == clean
+        }
+    }
+
     fun buildFallbackCandidates(
         config: AiProviderConfig,
         availableModels: List<AiModelOption>,
         hadImage: Boolean,
-        maxCandidates: Int = 3
+        maxCandidates: Int = 3,
+        blockedGeminiModels: Set<String> = emptySet()
     ): List<String> {
+        val activeBlocks = if (config.provider == AiProvider.GEMINI) blockedGeminiModels else emptySet()
+        val eligibleAvailable = if (activeBlocks.isEmpty()) availableModels else availableModels.filterNot {
+            isModelBlocked(it.id, activeBlocks)
+        }
+
         val candidates = linkedSetOf<String>()
         val primary = config.effectiveModelId()
-        if (primary.isNotBlank()) candidates.add(primary)
+        if (primary.isNotBlank() && !isModelBlocked(primary, activeBlocks)) candidates.add(primary)
 
         val explicitFallback = config.effectiveFallbackModelId()
-        if (explicitFallback.isNotBlank()) candidates.add(explicitFallback)
+        if (explicitFallback.isNotBlank() && !isModelBlocked(explicitFallback, activeBlocks)) candidates.add(explicitFallback)
 
-        if (config.provider == AiProvider.GEMINI && availableModels.isEmpty()) {
+        if (config.provider == AiProvider.GEMINI && eligibleAvailable.isEmpty()) {
             listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen")
+                .filterNot { isModelBlocked(it, activeBlocks) }
                 .forEach { if (candidates.size < maxCandidates) candidates.add(it) }
         }
 
         while (candidates.size < maxCandidates) {
             val next = pickRecommendedModel(
                 provider = config.provider,
-                models = availableModels,
+                models = eligibleAvailable,
                 excludeIds = candidates,
                 requireVision = hadImage
             ) ?: break

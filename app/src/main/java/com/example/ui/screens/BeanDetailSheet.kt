@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -98,6 +99,7 @@ fun BeanDetailSheet(
     onDismiss: () -> Unit,
     onRestock: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onUnpinSweetSpot: (BrewLog) -> Unit
 ) {
     val context = LocalContext.current
@@ -258,6 +260,21 @@ fun BeanDetailSheet(
                         .heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.beans_edit_action), color = MaterialTheme.colorScheme.onSurface)
+                }
+                OutlinedButton(
+                    onClick = onDelete,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("detail_delete_bean_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = stringResource(R.string.beans_delete_action),
+                        tint = TerracottaWarn,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 

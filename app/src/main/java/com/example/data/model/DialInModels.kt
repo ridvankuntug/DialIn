@@ -305,6 +305,7 @@ data class HouseholdDevice(
     val deviceId: String = "",
     val uid: String = "",
     val platform: String = "android",
+    val appVersion: String = "",
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

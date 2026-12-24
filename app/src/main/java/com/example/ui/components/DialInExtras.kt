@@ -71,7 +71,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DialInEngine
 import com.example.data.HouseholdStats
+import com.example.data.NormalizedCropRect
 import com.example.data.PhotoHelper
+import com.example.data.TelemetryRecorder
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewStation
@@ -447,6 +449,13 @@ fun PhotoAttachmentRow(
     var pendingCameraPath by rememberSaveable(testTag) {
         mutableStateOf(cameraPrefs.getString(testTag, null))
     }
+    val cropPrefKey = "crop_$testTag"
+    var pendingCropPath by rememberSaveable(testTag) {
+        mutableStateOf(
+            cameraPrefs.getString(cropPrefKey, null)?.takeIf { File(it).exists() }
+        )
+    }
+    var isSavingCrop by remember { mutableStateOf(false) }
 
     val visualState = remember(photoId, legacyPhotoData, env.localVersion, env.relaysById, env.requestsById, env.localPhotoStore) {
         env.resolveState(photoId, legacyPhotoData)
@@ -458,12 +467,55 @@ fun PhotoAttachmentRow(
         onError(msg)
     }
 
-    fun processSelectedUri(uri: Uri, tempCameraFile: File? = null) {
+    fun clearPendingCropFile(deleteFile: Boolean = true) {
+        val current = pendingCropPath ?: cameraPrefs.getString(cropPrefKey, null)
+        pendingCropPath = null
+        cameraPrefs.edit().remove(cropPrefKey).apply()
+        if (deleteFile && !current.isNullOrBlank()) {
+            runCatching { File(current).delete() }
+        }
+    }
+
+    fun openCropForUri(uri: Uri, tempCameraFile: File? = null) {
         inlineError = null
         isEncoding = true
         scope.launch {
             try {
-                val res = PhotoHelper.encodeUriToJpegBytes(context, uri, maxDimensionPx)
+                val res = PhotoHelper.prepareCropTempFile(
+                    context = context,
+                    uri = uri,
+                    deleteSourceFile = tempCameraFile
+                )
+                res.onSuccess { cropFile ->
+                    clearPendingCropFile(deleteFile = true)
+                    pendingCropPath = cropFile.absolutePath
+                    cameraPrefs.edit().putString(cropPrefKey, cropFile.absolutePath).apply()
+                }.onFailure { err ->
+                    TelemetryRecorder.recordPhotoError("crop_prepare_$testTag", err.javaClass.simpleName)
+                    reportError(context.getString(R.string.photo_encode_error))
+                }
+            } finally {
+                isEncoding = false
+            }
+        }
+    }
+
+    fun finalizeCropFile(
+        cropFile: File,
+        cropRect: NormalizedCropRect,
+        rotationDegrees: Int
+    ) {
+        inlineError = null
+        isSavingCrop = true
+        isEncoding = true
+        scope.launch {
+            try {
+                val res = PhotoHelper.encodeCroppedFileToJpegBytes(
+                    file = cropFile,
+                    cropRect = cropRect,
+                    rotationDegrees = rotationDegrees,
+                    maxDimensionPx = maxDimensionPx
+                )
                 res.onSuccess { bytes ->
                     val store = env.localPhotoStore
                     if (store != null) {
@@ -477,20 +529,22 @@ fun PhotoAttachmentRow(
                         }
                         if (saved) {
                             onPhotoChanged(newId, "")
+                            clearPendingCropFile(deleteFile = true)
                         } else {
+                            TelemetryRecorder.recordPhotoError("crop_save_$testTag", "save_bytes_false")
                             reportError(context.getString(R.string.photo_encode_error))
                         }
                     } else {
                         val encoded = PhotoHelper.encodeBytesToDataUrl(bytes)
                         onPhotoChanged("", encoded)
+                        clearPendingCropFile(deleteFile = true)
                     }
-                }.onFailure {
+                }.onFailure { err ->
+                    TelemetryRecorder.recordPhotoError("crop_encode_$testTag", err.javaClass.simpleName)
                     reportError(context.getString(R.string.photo_encode_error))
                 }
             } finally {
-                tempCameraFile?.let { file ->
-                    withContext(Dispatchers.IO) { runCatching { file.delete() } }
-                }
+                isSavingCrop = false
                 isEncoding = false
             }
         }
@@ -500,7 +554,7 @@ fun PhotoAttachmentRow(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            processSelectedUri(uri)
+            openCropForUri(uri)
         }
     }
 
@@ -512,7 +566,7 @@ fun PhotoAttachmentRow(
         cameraPrefs.edit().remove(testTag).apply()
         val file = path?.let(::File)
         if (success && file != null && file.exists() && file.length() > 0L) {
-            processSelectedUri(Uri.fromFile(file), tempCameraFile = file)
+            openCropForUri(Uri.fromFile(file), tempCameraFile = file)
         } else if (file != null) {
             runCatching { file.delete() }
         }
@@ -534,6 +588,20 @@ fun PhotoAttachmentRow(
             cameraPrefs.edit().remove(testTag).apply()
             reportError(context.getString(R.string.photo_camera_launch_error))
         }
+    }
+
+    pendingCropPath?.let(::File)?.takeIf { it.exists() }?.let { cropFile ->
+        PhotoCropDialog(
+            sourceFile = cropFile,
+            isProcessing = isSavingCrop,
+            onCancel = { clearPendingCropFile(deleteFile = true) },
+            onUseFull = { rotation ->
+                finalizeCropFile(cropFile, NormalizedCropRect.FULL, rotation)
+            },
+            onConfirmCrop = { rect, rotation ->
+                finalizeCropFile(cropFile, rect, rotation)
+            }
+        )
     }
 
     Column(
