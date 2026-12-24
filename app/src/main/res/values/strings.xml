@@ -355,7 +355,7 @@
     <string name="photo_add">Ekle</string>
     <string name="photo_change">Değiştir</string>
     <string name="photo_remove">Fotoğrafı kaldır</string>
-    <string name="photo_encode_error">Fotoğraf işlenemedi. Daha küçük bir görsel dene.</string>
+    <string name="photo_encode_error">Fotoğraf işlenemedi. Lütfen tekrar dene.</string>
     <string name="photo_action_camera">Kamera</string>
     <string name="photo_action_gallery">Galeri</string>
     <string name="photo_camera_launch_error">Kamera açılamadı. Cihazında kamera uygulaması olduğundan emin ol.</string>

@@ -355,7 +355,7 @@
     <string name="photo_add">Add</string>
     <string name="photo_change">Change</string>
     <string name="photo_remove">Remove photo</string>
-    <string name="photo_encode_error">Could not process photo. Try a smaller image.</string>
+    <string name="photo_encode_error">Could not process photo. Please try again.</string>
     <string name="photo_action_camera">Camera</string>
     <string name="photo_action_gallery">Gallery</string>
     <string name="photo_camera_launch_error">Unable to launch camera. Check that a camera app is available.</string>
