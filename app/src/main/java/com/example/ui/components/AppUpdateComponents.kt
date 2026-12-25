@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -183,6 +184,7 @@ fun AppUpdateCard(
                 }
 
                 if (availableRelease != null) {
+                    val hasDirectApk = availableRelease.hasDirectApkDownload()
                     Button(
                         onClick = onOpenUpdateDialog,
                         shape = RoundedCornerShape(12.dp),
@@ -192,12 +194,16 @@ fun AppUpdateCard(
                             .testTag("open_update_dialog_button")
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            if (hasDirectApk) Icons.Rounded.Download else Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.update_open_release_page))
+                        Text(
+                            stringResource(
+                                if (hasDirectApk) R.string.update_download_apk else R.string.update_open_release_page
+                            )
+                        )
                     }
                 }
             }
@@ -250,7 +256,10 @@ fun AppUpdateDialog(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.update_browser_redirect_hint),
+                            text = stringResource(
+                                if (release.hasDirectApkDownload()) R.string.update_direct_download_hint
+                                else R.string.update_browser_redirect_hint
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -281,6 +290,7 @@ fun AppUpdateDialog(
                     }
                 },
                 confirmButton = {
+                    val hasDirectApk = release.hasDirectApkDownload()
                     Button(
                         onClick = { onOpenReleasePage(release) },
                         modifier = Modifier
@@ -288,12 +298,16 @@ fun AppUpdateDialog(
                             .testTag("confirm_open_release_button")
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            if (hasDirectApk) Icons.Rounded.Download else Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.update_open_release_page))
+                        Text(
+                            stringResource(
+                                if (hasDirectApk) R.string.update_download_apk else R.string.update_open_release_page
+                            )
+                        )
                     }
                 },
                 dismissButton = {
@@ -323,7 +337,11 @@ fun AppUpdateDialog(
                     ) {
                         Text(
                             text = stringResource(
-                                if (rel != null) R.string.update_open_release_page else R.string.action_retry
+                                when {
+                                    rel == null -> R.string.action_retry
+                                    rel.hasDirectApkDownload() -> R.string.update_download_apk
+                                    else -> R.string.update_open_release_page
+                                }
                             )
                         )
                     }

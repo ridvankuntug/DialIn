@@ -104,7 +104,7 @@ class AppUpdateViewModel : ViewModel() {
     }
 
     fun openReleasePage(context: Context, release: ReleaseInfo) {
-        val opened = AppUpdateManager.openReleasePage(context, release.releaseUrl)
+        val opened = AppUpdateManager.openReleasePage(context, release.preferredDownloadUrl())
         if (opened) {
             _showDialog.value = false
         } else {

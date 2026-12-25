@@ -411,9 +411,11 @@
     <string name="update_available_title">Yeni Sürüm Hazır (%1$s)</string>
     <string name="update_available_subtitle">Şu anki sürümünüz: %1$s</string>
     <string name="update_browser_redirect_hint">Yeni sürümü incelemek ve indirmek için GitHub sürüm sayfası tarayıcıda açılacaktır.</string>
+    <string name="update_direct_download_hint">Yeni sürüm APK dosyası tarayıcınız üzerinden doğrudan indirilmeye başlayacaktır.</string>
     <string name="update_notes_label">Sürüm Notları</string>
     <string name="update_notes_empty">Bu sürüm için ek not eklenmemiş.</string>
     <string name="update_open_release_page">GitHub\'da Aç</string>
+    <string name="update_download_apk">APK İndir</string>
     <string name="update_later">Daha Sonra</string>
     <string name="update_error_not_configured">Güncelleme kontrolü için henüz gerçek GitHub repo adresi tanımlanmamış.</string>
     <string name="update_error_invalid_release">Geçersiz sürüm bilgisi alındı.</string>

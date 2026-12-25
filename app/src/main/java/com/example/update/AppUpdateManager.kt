@@ -20,8 +20,14 @@ data class ReleaseInfo(
     val releaseNotes: String,
     val releaseUrl: String,
     val apkFileName: String = "",
-    val apkSizeBytes: Long = 0L
-)
+    val apkSizeBytes: Long = 0L,
+    val apkDownloadUrl: String = ""
+) {
+    fun hasDirectApkDownload(): Boolean = apkDownloadUrl.trim().startsWith("https://")
+
+    fun preferredDownloadUrl(): String =
+        apkDownloadUrl.trim().takeIf { it.startsWith("https://") } ?: releaseUrl
+}
 
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
@@ -133,51 +139,11 @@ object AppUpdateManager {
             when (code) {
                 HttpURLConnection.HTTP_OK -> {
                     val bodyText = connection.inputStream.bufferedReader().use { it.readText() }
-                    val json = JSONObject(bodyText)
-                    val tagName = json.optString("tag_name").trim()
-                    if (tagName.isEmpty()) {
-                        return@withContext CheckUpdateResult.Failure(
-                            context.getString(R.string.update_error_invalid_release)
-                        )
-                    }
-
-                    val currentLabel = UpdateVersionComparator.formatCurrentVersionLabel(
-                        versionName = localVersionName
-                    )
-                    if (!UpdateVersionComparator.isRemoteNewer(tagName, localVersionName)) {
-                        return@withContext CheckUpdateResult.UpToDate(currentLabel)
-                    }
-
-                    val htmlUrl = json.optString("html_url").trim()
-                        .takeIf { it.startsWith("https://") }
-                        ?: buildLatestReleasesWebUrl(repoSlug)
-
-                    val assets = json.optJSONArray("assets")
-                    var apkName = ""
-                    var apkSize = 0L
-                    if (assets != null) {
-                        for (i in 0 until assets.length()) {
-                            val asset = assets.optJSONObject(i) ?: continue
-                            val name = asset.optString("name")
-                            if (name.endsWith(".apk", ignoreCase = true)) {
-                                apkName = name
-                                apkSize = asset.optLong("size", 0L)
-                                break
-                            }
-                        }
-                    }
-
-                    val releaseName = json.optString("name").trim().ifBlank { tagName }
-                    val releaseNotes = json.optString("body").trim()
-                    CheckUpdateResult.UpdateAvailable(
-                        ReleaseInfo(
-                            tagName = tagName,
-                            releaseName = releaseName,
-                            releaseNotes = releaseNotes,
-                            releaseUrl = htmlUrl,
-                            apkFileName = apkName,
-                            apkSizeBytes = apkSize
-                        )
+                    parseReleaseResponse(
+                        context = context,
+                        bodyText = bodyText,
+                        repoSlug = repoSlug,
+                        localVersionName = localVersionName
                     )
                 }
                 HttpURLConnection.HTTP_NOT_FOUND -> {
@@ -196,6 +162,71 @@ object AppUpdateManager {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    internal fun parseReleaseResponse(
+        context: Context? = null,
+        bodyText: String,
+        repoSlug: String,
+        localVersionName: String
+    ): CheckUpdateResult {
+        val json = JSONObject(bodyText)
+        val tagName = json.optString("tag_name").trim()
+        if (tagName.isEmpty()) {
+            return CheckUpdateResult.Failure(
+                context?.getString(R.string.update_error_invalid_release) ?: "Invalid release information."
+            )
+        }
+
+        val currentLabel = UpdateVersionComparator.formatCurrentVersionLabel(
+            versionName = localVersionName
+        )
+        if (!UpdateVersionComparator.isRemoteNewer(tagName, localVersionName)) {
+            return CheckUpdateResult.UpToDate(currentLabel)
+        }
+
+        val htmlUrl = json.optString("html_url").trim()
+            .takeIf { it.startsWith("https://") }
+            ?: buildLatestReleasesWebUrl(repoSlug)
+
+        val assets = json.optJSONArray("assets")
+        var apkName = ""
+        var apkSize = 0L
+        var apkUrl = ""
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").trim()
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                val candidateUrl = asset.optString("browser_download_url").trim()
+                    .takeIf { it.startsWith("https://") }
+                    .orEmpty()
+                val isReleaseApk = name.contains("release", ignoreCase = true)
+                val shouldSelect = apkName.isEmpty() ||
+                    (isReleaseApk && !apkName.contains("release", ignoreCase = true)) ||
+                    (apkUrl.isEmpty() && candidateUrl.isNotEmpty())
+                if (shouldSelect) {
+                    apkName = name
+                    apkSize = asset.optLong("size", 0L)
+                    apkUrl = candidateUrl
+                    if (isReleaseApk && candidateUrl.isNotEmpty()) break
+                }
+            }
+        }
+
+        val releaseName = json.optString("name").trim().ifBlank { tagName }
+        val releaseNotes = json.optString("body").trim()
+        return CheckUpdateResult.UpdateAvailable(
+            ReleaseInfo(
+                tagName = tagName,
+                releaseName = releaseName,
+                releaseNotes = releaseNotes,
+                releaseUrl = htmlUrl,
+                apkFileName = apkName,
+                apkSizeBytes = apkSize,
+                apkDownloadUrl = apkUrl
+            )
+        )
     }
 
     fun openReleasePage(context: Context, releaseUrl: String): Boolean {

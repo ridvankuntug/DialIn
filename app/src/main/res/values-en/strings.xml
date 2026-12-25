@@ -411,9 +411,11 @@
     <string name="update_available_title">New Version Ready (%1$s)</string>
     <string name="update_available_subtitle">Your version: %1$s</string>
     <string name="update_browser_redirect_hint">The GitHub Release page will open in your browser to review and download.</string>
+    <string name="update_direct_download_hint">The new APK file will start downloading directly in your browser.</string>
     <string name="update_notes_label">Release Notes</string>
     <string name="update_notes_empty">No notes provided for this release.</string>
     <string name="update_open_release_page">Open on GitHub</string>
+    <string name="update_download_apk">Download APK</string>
     <string name="update_later">Later</string>
     <string name="update_error_not_configured">A real GitHub repo slug has not been configured yet.</string>
     <string name="update_error_invalid_release">Received invalid release information.</string>
