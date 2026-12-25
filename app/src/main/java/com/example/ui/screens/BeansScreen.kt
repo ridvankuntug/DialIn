@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -681,6 +682,7 @@ private fun BeanFormDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
+        modifier = Modifier.imePadding(),
         containerColor = EspressoSurface,
         title = {
             Text(stringResource(if (existing == null) R.string.beans_add else R.string.beans_edit_action))
@@ -1024,6 +1026,7 @@ private fun RestockBeanDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.imePadding(),
         containerColor = EspressoSurface,
         title = { Text(stringResource(R.string.beans_restock_title)) },
         text = {

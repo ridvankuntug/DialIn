@@ -67,6 +67,7 @@ object DialInEngine {
 
     fun formatNumber(value: Double): String {
         val rounded = roundTo2(value)
+        if (kotlin.math.abs(rounded) < 0.0001) return "0"
         val formatted = String.format(Locale.US, "%.2f", rounded)
         return formatted.trimEnd('0').trimEnd('.')
     }
