@@ -124,4 +124,32 @@ class DialInExtrasUnitTest {
         assertEquals(200.0, com.example.data.DialInEngine.calculateLockedDose(3000.0, 2.0), 0.001)
         assertEquals(18.0, com.example.data.DialInEngine.calculateLockedDose(40.0, 0.0, fallbackDoseG = 18.0), 0.001)
     }
+
+    @Test
+    fun calculateExtractionYield_handlesValidAndEdgeInputs() {
+        val eyFilter = com.example.data.DialInEngine.calculateExtractionYield(15.0, 240.0, 1.35)
+        assertNotNull(eyFilter)
+        assertEquals(21.6, eyFilter!!, 0.05)
+
+        val eyEspresso = com.example.data.DialInEngine.calculateExtractionYield(18.0, 36.0, 9.8)
+        assertNotNull(eyEspresso)
+        assertEquals(19.6, eyEspresso!!, 0.05)
+
+        assertNull(com.example.data.DialInEngine.calculateExtractionYield(15.0, 240.0, null))
+        assertNull(com.example.data.DialInEngine.calculateExtractionYield(0.0, 240.0, 1.35))
+        assertNull(com.example.data.DialInEngine.calculateExtractionYield(15.0, 0.0, 1.35))
+        assertNull(com.example.data.DialInEngine.calculateExtractionYield(15.0, 240.0, -1.0))
+        assertNull(com.example.data.DialInEngine.calculateExtractionYield(15.0, 240.0, 26.0))
+    }
+
+    @Test
+    fun extractSuggestedGrindSetting_parsesRangesDecimalsAndRejectsInvalidText() {
+        assertEquals(34.0, com.example.data.DialInEngine.extractSuggestedGrindSetting("31-37 click")!!, 0.01)
+        assertEquals(34.0, com.example.data.DialInEngine.extractSuggestedGrindSetting("around 31–37 clicks")!!, 0.01)
+        assertEquals(2.5, com.example.data.DialInEngine.extractSuggestedGrindSetting("2,5 step")!!, 0.01)
+        assertEquals(650.0, com.example.data.DialInEngine.extractSuggestedGrindSetting("650 micron")!!, 0.01)
+        assertEquals(5000.0, com.example.data.DialInEngine.extractSuggestedGrindSetting("9999 micron")!!, 0.01)
+        assertNull(com.example.data.DialInEngine.extractSuggestedGrindSetting("medium-fine like table salt"))
+        assertNull(com.example.data.DialInEngine.extractSuggestedGrindSetting(""))
+    }
 }

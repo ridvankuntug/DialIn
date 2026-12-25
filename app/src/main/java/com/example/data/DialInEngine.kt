@@ -105,6 +105,36 @@ object DialInEngine {
     fun parseDecimalInput(raw: String): Double? =
         raw.trim().replace(',', '.').toDoubleOrNull()
 
+    fun calculateExtractionYield(
+        doseG: Double,
+        yieldG: Double,
+        tdsPercent: Double?
+    ): Double? {
+        val tds = tdsPercent ?: return null
+        if (doseG <= 0.0 || yieldG <= 0.0 || tds <= 0.0 || tds > 25.0) return null
+        return roundTo2((yieldG * tds) / doseG)
+    }
+
+    /**
+     * Extracts a practical grind setting from free-form AI hint text.
+     * Supports ranges like "31-37 click" (returns midpoint 34.0) or single values like "2.5 step".
+     */
+    fun extractSuggestedGrindSetting(hint: String): Double? {
+        val trimmed = hint.trim()
+        if (trimmed.isEmpty()) return null
+        val rangeMatch = Regex("""(\d+(?:[.,]\d+)?)\s*[-–—~]\s*(\d+(?:[.,]\d+)?)""").find(trimmed)
+        if (rangeMatch != null) {
+            val a = parseDecimalInput(rangeMatch.groupValues[1])
+            val b = parseDecimalInput(rangeMatch.groupValues[2])
+            if (a != null && b != null) {
+                return roundTo2(((a + b) / 2.0).coerceIn(0.0, 5000.0))
+            }
+        }
+        val singleMatch = Regex("""(\d+(?:[.,]\d+)?)""").find(trimmed) ?: return null
+        val value = parseDecimalInput(singleMatch.groupValues[1]) ?: return null
+        return roundTo2(value.coerceIn(0.0, 5000.0))
+    }
+
     fun formatDuration(seconds: Int): String =
         if (seconds >= 120) {
             val m = seconds / 60

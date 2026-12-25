@@ -151,11 +151,23 @@
     <string name="log_ratio_locked_fmt">Kilitli (%1$s)</string>
     <string name="log_ratio_unlock_hint">Oran kilidi etkinken doz veya çıktıyı değiştirdiğinde diğeri seçili orana göre otomatik güncellenir.</string>
     <string name="log_recipe_loaded">Seçilen tarif forma yüklendi</string>
+    <string name="log_details_toggle">Detaylar (İsteğe Bağlı)</string>
+    <string name="log_water_profile_label">Su Profili (Opsiyonel)</string>
+    <string name="log_water_profile_hint">Örn: 65 ppm, Erikli / Arıtma</string>
+    <string name="log_equipment_detail_label">Ekipman Detayı (Opsiyonel)</string>
+    <string name="log_equipment_detail_hint">Örn: V60-02, Cafec Abaca / 18g VST sepet</string>
+    <string name="log_tds_label">TDS % (Opsiyonel)</string>
+    <string name="log_tds_hint">Örn: 1.38</string>
+    <string name="log_ey_badge_fmt">EY: %%%1$s</string>
+    <string name="log_tds_badge_fmt">TDS: %%%1$s</string>
 
     <!-- Beans Screen -->
     <string name="beans_title">Çekirdek Kavanozları</string>
     <string name="beans_add">Çekirdek Ekle</string>
     <string name="beans_filter_all">Tümü</string>
+    <string name="beans_hide_empty">Tükenenleri gizle</string>
+    <string name="beans_hidden_empty_fmt">%1$d tükenen gizli</string>
+    <string name="beans_all_empty_hidden">Tüm çekirdekler tükenmiş durumda. Görmek için \"Tükenenleri gizle\" filtresini kapat.</string>
     <string name="beans_section_espresso">Espresso Çekirdekleri</string>
     <string name="beans_section_filter">Filtre Çekirdekleri</string>
     <string name="beans_status_resting">Dinleniyor (%1$d gün kaldı)</string>
@@ -232,6 +244,9 @@
     <string name="stations_form_grinder_hint">Değirmen adını girin</string>
     <string name="stations_form_unit">Öğütme Birimi</string>
     <string name="stations_form_threshold">Bakım Eşiği (shot)</string>
+    <string name="stations_form_calibration_label">AI Öğütücü Kalibrasyon Notu (İsteğe Bağlı)</string>
+    <string name="stations_form_calibration_hint">Değirmeninizin click/adım karşılığı, sıfır noktası veya oran kurallarını yazın. AI tarif ve koç önerilerinde kullanılır.</string>
+    <string name="stations_calibration_badge">AI notu aktif</string>
     <string name="stations_maintenance_label">Bakım Sayacı</string>
     <string name="stations_maintenance_due">Bakım Gerekli</string>
     <string name="stations_maintenance_reset">Bakımı Sıfırla</string>
@@ -289,6 +304,10 @@
     <string name="history_filter_station_all">İstasyon: Tümü</string>
     <string name="history_filter_bean_all">Çekirdek: Tümü</string>
     <string name="history_brew_again">Tekrar Demle</string>
+    <string name="history_sort_newest">En Yeni</string>
+    <string name="history_sort_rating">En Yüksek Puan</string>
+    <string name="history_sort_fastest">En Hızlı</string>
+    <string name="history_sort_slowest">En Yavaş</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Ayarlar</string>
@@ -388,6 +407,8 @@
     <string name="action_close">Kapat</string>
     <string name="action_edit">Düzenle</string>
     <string name="action_delete">Sil</string>
+    <string name="action_undo">Geri al</string>
+    <string name="undo_restored_msg">İşlem geri alındı.</string>
     <string name="error_generic">İşlem tamamlanamadı. Bağlantını kontrol edip tekrar dene.</string>
     <string name="loading">Yükleniyor…</string>
     <string name="loading_saving">Kaydediliyor…</string>
@@ -477,6 +498,7 @@
     <string name="ai_starter_loading">Hazırlanıyor…</string>
     <string name="ai_starter_applied">Başlangıç reçetesi uygulandı (%1$s)</string>
     <string name="ai_starter_grind_hint">Öğütme ipucu: %1$s</string>
+    <string name="ai_starter_apply_grind_fmt">Öğütümü Uygula (%1$s)</string>
     <string name="ai_coach_button">AI Barista Koçu</string>
     <string name="ai_coach_loading">Demleme geçmişi analiz ediliyor…</string>
     <string name="ai_coach_title">AI Dial-In Koçu</string>

@@ -86,6 +86,12 @@ data class PendingHouseholdCreation(
     val errorMessage: String? = null
 )
 
+data class SnackbarNotice(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
+)
+
 enum class BusyAction {
     NONE,
     CREATING_HOUSEHOLD,
@@ -161,6 +167,11 @@ class DialInViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _undoSnackbarEvents = MutableSharedFlow<SnackbarNotice>(extraBufferCapacity = 8)
+    val undoSnackbarEvents: SharedFlow<SnackbarNotice> = _undoSnackbarEvents.asSharedFlow()
+
+    private val pendingPhotoCleanupJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
     private val streamKeepAlive = SharingStarted.WhileSubscribed(120_000L)
 
@@ -682,6 +693,7 @@ class DialInViewModel(
         maintenanceThreshold: Int,
         descalingThreshold: Int = 200,
         grinderCleanThreshold: Int = 100,
+        grinderCalibrationNote: String = "",
         photoId: String = "",
         photoData: String = "",
         fromWizard: Boolean = false,
@@ -709,6 +721,7 @@ class DialInViewModel(
                 maintenanceThreshold = maintenanceThreshold,
                 descalingThreshold = descalingThreshold,
                 grinderCleanThreshold = grinderCleanThreshold,
+                grinderCalibrationNote = grinderCalibrationNote,
                 photoId = photoId,
                 photoData = photoData
             )
@@ -767,6 +780,13 @@ class DialInViewModel(
         type: MaintenanceType = MaintenanceType.GROUP
     ) {
         val hid = effectiveHouseholdId.value ?: return
+        val station = (stationsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == stationId }
+        val previousCount = when (type) {
+            MaintenanceType.GROUP -> station?.shotCount ?: 0
+            MaintenanceType.DESCALING -> station?.descalingCount ?: 0
+            MaintenanceType.GRINDER -> station?.grinderCleanCount ?: 0
+        }
         viewModelScope.launch {
             _isBusy.value = true
             _busyAction.value = BusyAction.RESETTING_MAINTENANCE
@@ -779,7 +799,23 @@ class DialInViewModel(
                     MaintenanceType.DESCALING -> R.string.stations_descaling_reset_success
                     MaintenanceType.GRINDER -> R.string.stations_grinder_reset_success
                 }
-                emitMessage(context.getString(msgRes))
+                if (previousCount > 0) {
+                    _undoSnackbarEvents.tryEmit(
+                        SnackbarNotice(
+                            message = context.getString(msgRes),
+                            actionLabel = context.getString(R.string.action_undo),
+                            onAction = {
+                                viewModelScope.launch {
+                                    repository.restoreStationMaintenanceCount(hid, stationId, type, previousCount)
+                                        .onSuccess { emitMessage(context.getString(R.string.undo_restored_msg)) }
+                                        .onFailure { emitMessage(context.getString(R.string.error_generic)) }
+                                }
+                            }
+                        )
+                    )
+                } else {
+                    emitMessage(context.getString(msgRes))
+                }
             }.onFailure {
                 emitMessage(context.getString(R.string.error_generic))
             }
@@ -919,6 +955,9 @@ class DialInViewModel(
         timeSeconds: Int,
         grindSetting: Double,
         waterTempC: Double?,
+        waterProfile: String = "",
+        equipmentDetail: String = "",
+        tdsPercent: Double? = null,
         grindPhotoId: String = "",
         grindPhotoData: String = "",
         tastingNotes: List<String>,
@@ -949,6 +988,9 @@ class DialInViewModel(
                 timeSeconds = timeSeconds,
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
+                waterProfile = waterProfile,
+                equipmentDetail = equipmentDetail,
+                tdsPercent = tdsPercent,
                 grindPhotoId = grindPhotoId,
                 grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
@@ -1015,6 +1057,10 @@ class DialInViewModel(
         grindSetting: Double,
         waterTempC: Double?,
         clearWaterTemp: Boolean = false,
+        waterProfile: String = "",
+        equipmentDetail: String = "",
+        tdsPercent: Double? = null,
+        clearTds: Boolean = false,
         grindPhotoId: String? = null,
         grindPhotoData: String? = null,
         tastingNotes: List<String>,
@@ -1046,6 +1092,10 @@ class DialInViewModel(
                 grindSetting = grindSetting,
                 waterTempC = waterTempC,
                 clearWaterTemp = clearWaterTemp,
+                waterProfile = waterProfile,
+                equipmentDetail = equipmentDetail,
+                tdsPercent = tdsPercent,
+                clearTds = clearTds,
                 grindPhotoId = grindPhotoId,
                 grindPhotoData = grindPhotoData,
                 tastingNotes = tastingNotes,
@@ -1099,17 +1149,60 @@ class DialInViewModel(
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
             res.onSuccess {
-                if (log.grindPhotoId.isNotBlank()) {
-                    repository.cleanupPhotoArtifacts(hid, log.grindPhotoId)
-                    localPhotoStore?.deletePhoto(log.grindPhotoId)
+                val photoIdToCleanup = log.grindPhotoId
+                if (photoIdToCleanup.isNotBlank()) {
+                    pendingPhotoCleanupJobs.remove(photoIdToCleanup)?.cancel()
+                    pendingPhotoCleanupJobs[photoIdToCleanup] = viewModelScope.launch {
+                        delay(15_000L)
+                        repository.cleanupPhotoArtifacts(hid, photoIdToCleanup)
+                        localPhotoStore?.deletePhoto(photoIdToCleanup)
+                        pendingPhotoCleanupJobs.remove(photoIdToCleanup)
+                    }
                 }
                 if (_lastSavedFeedback.value?.logId == log.id) {
                     _lastSavedFeedback.value = null
                 }
-                emitMessage(
-                    context.getString(
-                        if (restoreStock) R.string.history_deleted_restored
-                        else R.string.history_deleted_only
+                val msg = context.getString(
+                    if (restoreStock) R.string.history_deleted_restored
+                    else R.string.history_deleted_only
+                )
+                _undoSnackbarEvents.tryEmit(
+                    SnackbarNotice(
+                        message = msg,
+                        actionLabel = context.getString(R.string.action_undo),
+                        onAction = {
+                            if (photoIdToCleanup.isNotBlank()) {
+                                pendingPhotoCleanupJobs.remove(photoIdToCleanup)?.cancel()
+                            }
+                            viewModelScope.launch {
+                                repository.logBrewAtomic(
+                                    householdId = hid,
+                                    beanId = log.beanId,
+                                    stationId = log.stationId,
+                                    doseG = log.doseG,
+                                    yieldG = log.yieldG,
+                                    timeSeconds = log.timeSeconds,
+                                    grindSetting = log.grindSetting,
+                                    waterTempC = log.waterTempC,
+                                    waterProfile = log.waterProfile,
+                                    equipmentDetail = log.equipmentDetail,
+                                    tdsPercent = log.tdsPercent,
+                                    grindPhotoId = log.grindPhotoId,
+                                    grindPhotoData = log.grindPhotoData,
+                                    tastingNotes = log.tastingNotes,
+                                    rating = log.rating,
+                                    notes = log.notes,
+                                    recommendationKey = log.recommendationKey,
+                                    recommendation = log.recommendation,
+                                    isPinnedSweetSpot = log.isPinnedSweetSpot,
+                                    adjustInventoryAndCounters = restoreStock
+                                ).onSuccess {
+                                    emitMessage(context.getString(R.string.undo_restored_msg))
+                                }.onFailure {
+                                    emitMessage(context.getString(R.string.error_generic))
+                                }
+                            }
+                        }
                     )
                 )
             }.onFailure {

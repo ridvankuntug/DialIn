@@ -7,13 +7,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,10 +52,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,10 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DialInEngine
 import com.example.data.model.Bean
@@ -79,17 +75,12 @@ import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
 import com.example.data.model.HouseholdMember
-import com.example.data.model.PerkUpFlavorCatalog
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.MemberAvatar
-import com.example.ui.components.NumericStepperCard
-import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.RecipeShareHelper
 import com.example.ui.components.SmartPhotoThumbnail
-import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
-import com.example.ui.components.TastingNoteSelector
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
 import com.example.ui.theme.DialInMonoStyle
@@ -98,9 +89,16 @@ import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoSurface
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.GoldSweetSpot
+import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageReady
 import com.example.ui.theme.TerracottaWarn
-import kotlin.math.max
+
+private enum class HistorySortOrder(val labelRes: Int) {
+    NEWEST(R.string.history_sort_newest),
+    HIGHEST_RATING(R.string.history_sort_rating),
+    FASTEST(R.string.history_sort_fastest),
+    SLOWEST(R.string.history_sort_slowest)
+}
 
 @Composable
 fun HistoryScreen(
@@ -124,7 +122,11 @@ fun HistoryScreen(
         grindPhotoData: String?,
         tastingNotes: List<String>,
         rating: Int,
-        notes: String
+        notes: String,
+        waterProfile: String,
+        equipmentDetail: String,
+        tdsPercent: Double?,
+        clearTds: Boolean
     ) -> Unit,
     onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
     onShowMessage: (String) -> Unit = {},
@@ -137,6 +139,8 @@ fun HistoryScreen(
     var stationFilterId by remember { mutableStateOf<String?>(null) }
     var beanFilterId by remember { mutableStateOf<String?>(null) }
     var minRating by remember { mutableIntStateOf(0) }
+    var sortOrderName by rememberSaveable { mutableStateOf(HistorySortOrder.NEWEST.name) }
+    val sortOrder = HistorySortOrder.entries.firstOrNull { it.name == sortOrderName } ?: HistorySortOrder.NEWEST
 
     var editingLogId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingLogId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -152,10 +156,10 @@ fun HistoryScreen(
 
     val filtered = remember(
         brewLogs, searchQuery, onlyMine, onlySweetSpot, methodFilter,
-        stationFilterId, beanFilterId, minRating, currentUserId, beanMap, stationMap
+        stationFilterId, beanFilterId, minRating, sortOrder, currentUserId, beanMap, stationMap
     ) {
         val q = searchQuery.trim().lowercase()
-        brewLogs.filter { log ->
+        val matched = brewLogs.filter { log ->
             val bean = beanMap[log.beanId]
             val station = stationMap[log.stationId]
             val matchesQuery = q.isEmpty() ||
@@ -164,6 +168,8 @@ fun HistoryScreen(
                 (station?.name?.lowercase()?.contains(q) == true) ||
                 log.brewerName.lowercase().contains(q) ||
                 log.notes.lowercase().contains(q) ||
+                log.waterProfile.lowercase().contains(q) ||
+                log.equipmentDetail.lowercase().contains(q) ||
                 log.tastingNotes.any { it.lowercase().contains(q) }
             val matchesMethod = methodFilter == null || (station?.methodEnum() ?: bean?.methodEnum()) == methodFilter
             val matchesStation = stationFilterId == null || log.stationId == stationFilterId
@@ -172,6 +178,21 @@ fun HistoryScreen(
             matchesQuery && matchesMethod && matchesStation && matchesBean && matchesRating &&
                 (!onlyMine || log.userId == currentUserId) &&
                 (!onlySweetSpot || log.isPinnedSweetSpot)
+        }
+        when (sortOrder) {
+            HistorySortOrder.NEWEST -> matched
+            HistorySortOrder.HIGHEST_RATING -> matched.sortedWith(
+                compareByDescending<BrewLog> { it.rating }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
+            HistorySortOrder.FASTEST -> matched.sortedWith(
+                compareBy<BrewLog> { it.timeSeconds }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
+            HistorySortOrder.SLOWEST -> matched.sortedWith(
+                compareByDescending<BrewLog> { it.timeSeconds }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
         }
     }
 
@@ -287,6 +308,32 @@ fun HistoryScreen(
                     label = { Text(stringResource(R.string.history_filter_rating_5)) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
+            }
+        }
+
+        // Sorting Row
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HistorySortOrder.entries.forEach { order ->
+                    FilterChip(
+                        selected = sortOrder == order,
+                        onClick = { sortOrderName = order.name },
+                        label = { Text(stringResource(order.labelRes), maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EspressoElevated,
+                            selectedLabelColor = CopperLight
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("history_sort_${order.name.lowercase()}")
+                    )
+                }
             }
         }
 
@@ -507,7 +554,7 @@ fun HistoryScreen(
             grindUnit = station?.grindUnitEnum() ?: GrindUnit.CLICK,
             onDismiss = { editingLogId = null },
             onError = onShowMessage,
-            onSave = { dose, yield, time, grind, temp, clearTemp, photoId, photoData, notesList, rating, text ->
+            onSave = { dose, yield, time, grind, temp, clearTemp, photoId, photoData, notesList, rating, text, waterProf, equipDet, tdsPct, clearTds ->
                 onUpdateLog(
                     log,
                     station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO,
@@ -521,7 +568,11 @@ fun HistoryScreen(
                     photoData,
                     notesList,
                     rating,
-                    text
+                    text,
+                    waterProf,
+                    equipDet,
+                    tdsPct,
+                    clearTds
                 )
                 editingLogId = null
             }
@@ -529,6 +580,7 @@ fun HistoryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryLogCard(
     log: BrewLog,
@@ -653,6 +705,43 @@ private fun HistoryLogCard(
                             text = "${DialInEngine.formatDuration(log.timeSeconds)} · #${DialInEngine.formatNumber(log.grindSetting)}$tempSuffix",
                             style = DialInMonoStyle.copy(fontSize = 12.sp),
                             color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            if (log.hasBrewDetails()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (log.waterProfile.isNotBlank()) {
+                        StatusPill(
+                            text = log.waterProfile,
+                            containerColor = EspressoElevated,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (log.equipmentDetail.isNotBlank()) {
+                        StatusPill(
+                            text = log.equipmentDetail,
+                            containerColor = EspressoElevated,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    log.tdsPercent?.let { tds ->
+                        StatusPill(
+                            text = stringResource(R.string.log_tds_badge_fmt, DialInEngine.formatNumber(tds)),
+                            containerColor = CopperContainer,
+                            contentColor = CopperLight
+                        )
+                    }
+                    log.extractionYieldPercent()?.let { ey ->
+                        StatusPill(
+                            text = stringResource(R.string.log_ey_badge_fmt, DialInEngine.formatNumber(ey)),
+                            containerColor = SageContainer,
+                            contentColor = SageReady
                         )
                     }
                 }
@@ -795,192 +884,3 @@ private fun HistoryLogCard(
     }
 }
 
-@Composable
-private fun EditBrewLogDialog(
-    log: BrewLog,
-    method: BrewMethod,
-    grindUnit: GrindUnit,
-    onDismiss: () -> Unit,
-    onError: (String) -> Unit,
-    onSave: (Double, Double, Int, Double, Double?, Boolean, String, String, List<String>, Int, String) -> Unit
-) {
-    val editKey = log.id
-    var doseG by rememberSaveable(editKey) { mutableDoubleStateOf(log.doseG) }
-    var yieldG by rememberSaveable(editKey) { mutableDoubleStateOf(log.yieldG) }
-    var timeSeconds by rememberSaveable(editKey) { mutableIntStateOf(log.timeSeconds) }
-    var grindSetting by rememberSaveable(editKey) { mutableDoubleStateOf(log.grindSetting) }
-    var useTemp by rememberSaveable(editKey) { mutableStateOf(log.waterTempC != null) }
-    var waterTempC by rememberSaveable(editKey) { mutableDoubleStateOf(log.waterTempC ?: if (method == BrewMethod.ESPRESSO) 93.0 else 94.0) }
-    var grindPhotoId by rememberSaveable(editKey) { mutableStateOf(log.grindPhotoId) }
-    var grindPhotoData by rememberSaveable(editKey) { mutableStateOf(log.grindPhotoData) }
-    var tastingNotesList by rememberSaveable(editKey) { mutableStateOf(ArrayList(log.tastingNotes)) }
-    val tastingNotes = tastingNotesList.toSet()
-    var rating by rememberSaveable(editKey) { mutableIntStateOf(log.rating) }
-    var notes by rememberSaveable(editKey) { mutableStateOf(log.notes) }
-
-    val ratio = DialInEngine.calculateRatio(doseG, yieldG)
-    val inIdealRatio = if (method == BrewMethod.ESPRESSO) {
-        ratio in DialInEngine.ESPRESSO_MIN_RATIO..DialInEngine.ESPRESSO_MAX_RATIO
-    } else {
-        ratio in DialInEngine.FILTER_MIN_RATIO..DialInEngine.FILTER_MAX_RATIO
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnClickOutside = false),
-        modifier = Modifier.imePadding(),
-        containerColor = EspressoSurface,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.history_edit_title))
-                StatusPill(
-                    text = DialInEngine.formatRatio(ratio),
-                    containerColor = EspressoElevated,
-                    contentColor = if (inIdealRatio) SageReady else CopperLight
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                NumericStepperCard(
-                    label = stringResource(R.string.log_dose_label),
-                    value = doseG,
-                    unitSuffix = "g",
-                    minValue = 0.5,
-                    maxValue = 200.0,
-                    onValueChange = { doseG = it },
-                    onDecrement = { doseG = DialInEngine.roundTo2(max(0.5, doseG - 0.5)) },
-                    onIncrement = { doseG = DialInEngine.roundTo2((doseG + 0.5).coerceAtMost(200.0)) },
-                    tagPrefix = "edit_dose"
-                )
-                NumericStepperCard(
-                    label = stringResource(R.string.log_yield_label),
-                    value = yieldG,
-                    unitSuffix = "g",
-                    minValue = 1.0,
-                    maxValue = 3000.0,
-                    onValueChange = { yieldG = it },
-                    onDecrement = { yieldG = DialInEngine.roundTo2(max(1.0, yieldG - if (method == BrewMethod.ESPRESSO) 1.0 else 10.0)) },
-                    onIncrement = { yieldG = DialInEngine.roundTo2((yieldG + if (method == BrewMethod.ESPRESSO) 1.0 else 10.0).coerceAtMost(3000.0)) },
-                    tagPrefix = "edit_yield"
-                )
-                NumericStepperCard(
-                    label = stringResource(R.string.log_time_label),
-                    value = timeSeconds.toDouble(),
-                    unitSuffix = "sn",
-                    minValue = 1.0,
-                    maxValue = 1200.0,
-                    allowDecimals = false,
-                    helperBadge = if (method == BrewMethod.FILTER && timeSeconds >= 120)
-                        DialInEngine.formatDuration(timeSeconds) else null,
-                    onValueChange = { timeSeconds = it.toInt().coerceIn(1, 1200) },
-                    onDecrement = { timeSeconds = max(1, timeSeconds - if (method == BrewMethod.ESPRESSO) 1 else 5) },
-                    onIncrement = { timeSeconds = (timeSeconds + if (method == BrewMethod.ESPRESSO) 1 else 5).coerceAtMost(1200) },
-                    tagPrefix = "edit_time"
-                )
-                NumericStepperCard(
-                    label = stringResource(R.string.log_grind_label),
-                    value = grindSetting,
-                    unitSuffix = stringResource(grindUnit.labelRes),
-                    minValue = 0.0,
-                    maxValue = 5000.0,
-                    onValueChange = { grindSetting = it },
-                    onDecrement = { grindSetting = DialInEngine.roundTo2(max(0.0, grindSetting - grindUnit.step)) },
-                    onIncrement = { grindSetting = DialInEngine.roundTo2((grindSetting + grindUnit.step).coerceAtMost(5000.0)) },
-                    tagPrefix = "edit_grind"
-                )
-                FilterChip(
-                    selected = useTemp,
-                    onClick = { useTemp = !useTemp },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Thermostat, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    label = { Text(stringResource(R.string.log_temp_label)) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CopperContainer,
-                        selectedLabelColor = CopperLight,
-                        selectedLeadingIconColor = CopperLight
-                    ),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-                AnimatedVisibility(visible = useTemp) {
-                    NumericStepperCard(
-                        label = stringResource(R.string.log_temp_label),
-                        value = waterTempC,
-                        unitSuffix = "°C",
-                        minValue = 60.0,
-                        maxValue = 100.0,
-                        onValueChange = { waterTempC = it },
-                        onDecrement = { waterTempC = DialInEngine.roundTo2(max(60.0, waterTempC - 1.0)) },
-                        onIncrement = { waterTempC = DialInEngine.roundTo2((waterTempC + 1.0).coerceAtMost(100.0)) },
-                        tagPrefix = "edit_temp"
-                    )
-                }
-                PhotoAttachmentRow(
-                    label = stringResource(R.string.photo_grind_label),
-                    photoId = grindPhotoId,
-                    legacyPhotoData = grindPhotoData,
-                    onPhotoChanged = { newId, newLegacy ->
-                        grindPhotoId = newId
-                        grindPhotoData = newLegacy
-                    },
-                    onError = onError,
-                    testTag = "edit_grind_photo_button"
-                )
-                TastingNoteSelector(
-                    selectedNotes = tastingNotes,
-                    maxSelection = PerkUpFlavorCatalog.MAX_SELECTED_NOTES,
-                    onToggle = { n ->
-                        val next = if (n in tastingNotes) tastingNotes - n
-                        else (tastingNotes + n).take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES).toSet()
-                        tastingNotesList = ArrayList(next)
-                    }
-                )
-                StarRatingRow(rating = rating, onRatingChange = { rating = it })
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it.take(500) },
-                    label = { Text(stringResource(R.string.log_notes_label)) },
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val clearTemp = !useTemp && log.waterTempC != null
-                    onSave(
-                        doseG,
-                        yieldG,
-                        timeSeconds,
-                        grindSetting,
-                        if (useTemp) waterTempC else null,
-                        clearTemp,
-                        grindPhotoId,
-                        grindPhotoData,
-                        tastingNotes.toList(),
-                        rating,
-                        notes
-                    )
-                }
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}

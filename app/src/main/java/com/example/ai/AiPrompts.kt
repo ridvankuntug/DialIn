@@ -83,7 +83,7 @@ object AiPrompts {
             - For tastingNotes, choose ONLY matching tags from: ${allowedNotesPromptBlock()}
             - rating must be an integer 1..5 only if explicitly expressed, else null.
             - Put any extra pour steps, bloom details, or qualitative remarks in "notes".
-            - Output raw JSON only.
+            - Output raw JSON only.${grinderCalibrationNote(activeStation)?.let { "\n            $it" }.orEmpty()}
         """.trimIndent()
 
         val user = """
@@ -96,25 +96,13 @@ object AiPrompts {
         return PromptPair(system, user)
     }
 
-    internal fun grinderCalibrationNote(grinderName: String?, grindUnit: String?): String? {
-        val normalized = grinderName.orEmpty()
-            .lowercase(Locale.US)
-            .replace(Regex("[\\s_-]+"), "")
-        if (normalized.isBlank()) return null
-        val isMolentG50 = normalized.contains("molentg50") ||
-            (normalized.contains("molent") && normalized.contains("g50")) ||
-            normalized == "g50+" ||
-            normalized == "g50plus"
-        if (!isMolentG50) return null
-        val unitLabel = grindUnit?.takeIf { it.isNotBlank() } ?: "click"
+    internal fun grinderCalibrationNote(station: BrewStation?): String? {
+        val customNote = station?.grinderCalibrationNote?.trim().orEmpty()
+        if (customNote.isEmpty()) return null
+        val grinderLabel = station?.grinderName?.ifBlank { "Unspecified" } ?: "Unspecified"
         return """
-            Grinder Calibration Reference (Molent G50 / G50+ — proportional fallback when user logs lack a closer baseline):
-            - Never output raw Comandante C40 click values for Molent G50/G50+. Because Molent G50/G50+ advances 0.07 mm (70 µm) per click (16 clicks/turn) with a nonlinear burr-opening slope, scale continuously relative to C40 rather than using rigid boxes:
-              • Tight/near-zero (C40 ≤ 10): ~55%-65% of C40 (×0.60, e.g., C40 10 -> ~6 $unitLabel).
-              • Transition zone (C40 11-17): multiplier ramps smoothly from ~0.65× up to ~1.55×.
-              • Medium/Filter & Pour-Over (C40 18-26): +45% to +65% (×1.45-1.65, center ~1.55×; e.g., C40 20-24 -> ~31-37 $unitLabel; step ratio ~1.55 Molent clicks per 1 C40 click).
-              • Coarse (C40 ≥ 28): ~+50% to +55% (×1.50-1.55, e.g., C40 32 -> ~48-50 $unitLabel).
-            - Allow ±2-3 $unitLabel tolerance for individual zero-point calibration; always prioritize the user's own logged grind settings first and adjust proportionally (±1-3 $unitLabel for fine dial-in, ±4-6 for larger shifts).
+            User-Provided Grinder Calibration Note for $grinderLabel:
+            $customNote
         """.trimIndent()
     }
 
@@ -125,7 +113,7 @@ object AiPrompts {
         val lang = if (isTurkishLocale()) "Turkish" else "English"
         val resting = DialInEngine.calculateRestingStatus(bean)
         val grinderLabel = station.grinderName.ifBlank { "Unspecified" }
-        val calibrationBlock = grinderCalibrationNote(station.grinderName, station.grindUnit)
+        val calibrationBlock = grinderCalibrationNote(station)
             ?.let { "\n            $it" }
             .orEmpty()
         val system = """
@@ -168,7 +156,7 @@ object AiPrompts {
         val resting = DialInEngine.calculateRestingStatus(bean)
         val grinderLabel = station?.grinderName?.ifBlank { "Unspecified" } ?: "Unspecified"
         val grindUnitLabel = station?.grindUnit ?: "steps/clicks"
-        val calibrationBlock = grinderCalibrationNote(station?.grinderName, station?.grindUnit)
+        val calibrationBlock = grinderCalibrationNote(station)
             ?.let { "\n            $it" }
             .orEmpty()
         val logsBlock = recentLogs.take(6).mapIndexed { index, log ->

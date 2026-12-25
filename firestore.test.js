@@ -259,7 +259,7 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
   const beanRef = ownerDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1");
   const logRef = ownerDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_1");
 
-  // Create station
+  // Create station with optional grinderCalibrationNote
   await assertSucceeds(
     stationRef.set({
       name: "Mutfak Barı",
@@ -269,8 +269,25 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
       grindUnit: "click",
       shotCount: 0,
       maintenanceThreshold: 50,
+      grinderCalibrationNote: "Zero at touch; 0.07mm per click.",
       createdAt: created,
       updatedAt: created,
+    })
+  );
+
+  // Reject oversized grinderCalibrationNote
+  await assertFails(
+    stationRef.update({
+      grinderCalibrationNote: "x".repeat(1201),
+      updatedAt: pastTs(4500),
+    })
+  );
+
+  // Maintenance counter undo (restore previous count without touching lastCleanedAt)
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("stations").doc("st_1").update({
+      shotCount: 14,
+      updatedAt: pastTs(4200),
     })
   );
 
@@ -373,7 +390,7 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
     })
   );
 
-  // Create brew log by owner
+  // Create brew log by owner with optional brew details
   await assertSucceeds(
     logRef.set({
       userId: OWNER_UID,
@@ -386,6 +403,9 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
       timeSeconds: 28,
       grindSetting: 12.0,
       waterTempC: 93.0,
+      waterProfile: "65 ppm soft",
+      equipmentDetail: "18g VST basket",
+      tdsPercent: 9.8,
       tastingNotes: ["sweet", "balanced"],
       rating: 5,
       notes: "Çok dengeli aktı",
@@ -393,6 +413,26 @@ test("Stations, non-deletable beans, and brew logs ownership / sweet spot rules"
       recommendation: "Harika denge!",
       createdAt: created,
       updatedAt: created,
+    })
+  );
+
+  // Reject out-of-bounds brew details
+  await assertFails(
+    logRef.update({
+      tdsPercent: 30.0,
+      updatedAt: pastTs(1500),
+    })
+  );
+  await assertFails(
+    logRef.update({
+      waterProfile: "w".repeat(121),
+      updatedAt: pastTs(1500),
+    })
+  );
+  await assertFails(
+    logRef.update({
+      equipmentDetail: "e".repeat(121),
+      updatedAt: pastTs(1500),
     })
   );
 

@@ -94,7 +94,8 @@ fun StationsScreen(
         descalingThreshold: Int,
         grinderCleanThreshold: Int,
         photoId: String,
-        photoData: String
+        photoData: String,
+        grinderCalibrationNote: String
     ) -> Unit,
     onShowMessage: (String) -> Unit = {}
 ) {
@@ -188,7 +189,7 @@ fun StationsScreen(
                 editingStationId = null
             },
             onError = onShowMessage,
-            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData ->
+            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
                 onSaveStation(
                     editingStation?.id,
                     name,
@@ -200,7 +201,8 @@ fun StationsScreen(
                     descaleThresh,
                     grinderThresh,
                     photoId,
-                    photoData
+                    photoData,
+                    calibrationNote
                 )
                 showCreate = false
                 editingStationId = null
@@ -292,6 +294,14 @@ private fun StationCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = CopperLight
                     )
+                    if (station.grinderCalibrationNote.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        StatusPill(
+                            text = stringResource(R.string.stations_calibration_badge),
+                            containerColor = CopperContainer,
+                            contentColor = CopperLight
+                        )
+                    }
                 }
             }
 
@@ -469,7 +479,7 @@ private fun StationFormDialog(
     existing: BrewStation?,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
-    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String, String) -> Unit
+    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String, String, String) -> Unit
 ) {
     val formKey = existing?.id ?: "new_station"
     var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
@@ -496,6 +506,7 @@ private fun StationFormDialog(
     var descaleEdited by rememberSaveable(formKey) { mutableStateOf(existing != null) }
     var photoId by rememberSaveable(formKey) { mutableStateOf(existing?.photoId.orEmpty()) }
     var photoData by rememberSaveable(formKey) { mutableStateOf(existing?.photoData.orEmpty()) }
+    var calibrationNote by rememberSaveable(formKey) { mutableStateOf(existing?.grinderCalibrationNote.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -635,6 +646,24 @@ private fun StationFormDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedTextField(
+                    value = calibrationNote,
+                    onValueChange = { calibrationNote = it.take(1200) },
+                    label = { Text(stringResource(R.string.stations_form_calibration_label)) },
+                    placeholder = { Text(stringResource(R.string.stations_form_calibration_hint)) },
+                    supportingText = {
+                        Text(
+                            text = "${calibrationNote.length} / 1200",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("station_calibration_note_input")
+                )
             }
         },
         confirmButton = {
@@ -652,7 +681,8 @@ private fun StationFormDialog(
                         descaleText.toIntOrNull()?.coerceIn(0, 2000) ?: defaultDescale,
                         grinderCleanText.toIntOrNull()?.coerceIn(0, 2000) ?: 100,
                         photoId,
-                        photoData
+                        photoData,
+                        calibrationNote.trim()
                     )
                 },
                 enabled = name.isNotBlank() && machineName.isNotBlank() && grinderName.isNotBlank()

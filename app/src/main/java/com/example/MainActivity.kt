@@ -58,8 +58,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -308,6 +310,18 @@ private fun AuthenticatedApp(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
         vm.snackbarEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+    LaunchedEffect(vm) {
+        vm.undoSnackbarEvents.collect { notice ->
+            val result = snackbarHostState.showSnackbar(
+                message = notice.message,
+                actionLabel = notice.actionLabel,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                notice.onAction?.invoke()
+            }
+        }
     }
     LaunchedEffect(updateVm) {
         updateVm.messages.collect { msg -> snackbarHostState.showSnackbar(msg) }
@@ -577,7 +591,7 @@ private fun AuthenticatedApp(
                                             onSelectBean = { vm.selectBean(it) },
                                             onGoToStations = { vm.selectTab(MainTab.STATIONS) },
                                             onGoToBeans = { vm.selectTab(MainTab.BEANS) },
-                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, grindPhotoId, grindPhoto, notes, rating, text ->
+                                            onSaveBrew = { st, bn, dose, yield, time, grind, temp, grindPhotoId, grindPhoto, notes, rating, text, waterProf, equipDet, tdsPct ->
                                                 vm.logBrew(
                                                     context = context,
                                                     station = st,
@@ -591,7 +605,10 @@ private fun AuthenticatedApp(
                                                     grindPhotoData = grindPhoto,
                                                     tastingNotes = notes,
                                                     rating = rating,
-                                                    notes = text
+                                                    notes = text,
+                                                    waterProfile = waterProf,
+                                                    equipmentDetail = equipDet,
+                                                    tdsPercent = tdsPct
                                                 )
                                             },
                                             onPinFeedbackSweetSpot = {
@@ -604,7 +621,7 @@ private fun AuthenticatedApp(
                                                 vm.toggleSweetSpot(context, beanId, logId, pin)
                                             },
                                             onUseRecipe = { log -> vm.preloadRecipeForLog(log) },
-                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, grindPhotoId, photoData, notes, rating, text ->
+                                            onUpdateLog = { log, method, dose, yield, time, grind, temp, clearTemp, grindPhotoId, photoData, notes, rating, text, waterProf, equipDet, tdsPct, clearTds ->
                                                 vm.updateBrewLog(
                                                     context = context,
                                                     log = log,
@@ -619,7 +636,11 @@ private fun AuthenticatedApp(
                                                     grindPhotoData = photoData,
                                                     tastingNotes = notes,
                                                     rating = rating,
-                                                    notes = text
+                                                    notes = text,
+                                                    waterProfile = waterProf,
+                                                    equipmentDetail = equipDet,
+                                                    tdsPercent = tdsPct,
+                                                    clearTds = clearTds
                                                 )
                                             },
                                             onDeleteLog = { log, restore ->
@@ -716,7 +737,7 @@ private fun AuthenticatedApp(
                                             onDeleteStation = { stationId ->
                                                 vm.deleteStation(context, stationId)
                                             },
-                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoId, photoData ->
+                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
                                                 vm.saveStation(
                                                     context = context,
                                                     existingId = existingId,
@@ -729,7 +750,8 @@ private fun AuthenticatedApp(
                                                     descalingThreshold = descaleThresh,
                                                     grinderCleanThreshold = grinderThresh,
                                                     photoId = photoId,
-                                                    photoData = photoData
+                                                    photoData = photoData,
+                                                    grinderCalibrationNote = calibrationNote
                                                 )
                                             },
                                             onShowMessage = { vm.emitMessage(it) }

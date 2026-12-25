@@ -81,7 +81,10 @@ fun BrewHubScreen(
         grindPhotoData: String,
         tastingNotes: List<String>,
         rating: Int,
-        notes: String
+        notes: String,
+        waterProfile: String,
+        equipmentDetail: String,
+        tdsPercent: Double?
     ) -> Unit,
     onPinFeedbackSweetSpot: () -> Unit,
     onDismissFeedback: () -> Unit,
@@ -100,7 +103,11 @@ fun BrewHubScreen(
         grindPhotoData: String?,
         tastingNotes: List<String>,
         rating: Int,
-        notes: String
+        notes: String,
+        waterProfile: String,
+        equipmentDetail: String,
+        tdsPercent: Double?,
+        clearTds: Boolean
     ) -> Unit,
     onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
     loadingLogsContent: @Composable () -> Unit,

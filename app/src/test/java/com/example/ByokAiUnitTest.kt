@@ -320,33 +320,40 @@ class ByokAiUnitTest {
     }
 
     @Test
-    fun prompts_includeGrinderModelAndAttachMolentG50CalibrationOnlyForMolentG50() {
+    fun prompts_useCustomStationCalibrationNoteWithoutHardcodedMolentRules() {
         val bean = Bean(id = "b1", name = "Worka", roaster = "Probador", method = BrewMethod.FILTER.name)
-        val molentStation = BrewStation(
+        val plainMolent = BrewStation(
             id = "s1",
             name = "V60",
             method = BrewMethod.FILTER.name,
             machineName = "Hario V60",
             grinderName = "Molent G50+",
-            grindUnit = "click"
+            grindUnit = "click",
+            grinderCalibrationNote = ""
         )
-        val otherStation = molentStation.copy(id = "s2", grinderName = "1Zpresso JX-Pro")
+        val customNote = "Custom zero offset: +2 clicks; target 30-34 for V60."
+        val customStation = plainMolent.copy(
+            id = "s2",
+            grinderName = "1Zpresso JX-Pro",
+            grinderCalibrationNote = customNote
+        )
 
-        val starterMolent = AiPrompts.buildStarterRecipePrompts(bean, molentStation)
-        assertTrue(starterMolent.userPrompt.contains("Molent G50+"))
-        assertTrue(starterMolent.systemPrompt.contains("Molent G50+"))
-        assertTrue(starterMolent.systemPrompt.contains("+45% to +65%"))
-        assertTrue(starterMolent.systemPrompt.contains("×1.45-1.65"))
+        val starterPlain = AiPrompts.buildStarterRecipePrompts(bean, plainMolent)
+        assertTrue(starterPlain.userPrompt.contains("Molent G50+"))
+        assertFalse(starterPlain.systemPrompt.contains("Grinder Calibration Reference (Molent G50"))
+        assertFalse(starterPlain.systemPrompt.contains("×1.45-1.65"))
 
-        val coachMolent = AiPrompts.buildCoachPrompts(bean, molentStation, emptyList())
-        assertTrue(coachMolent.userPrompt.contains("Molent G50+"))
-        assertTrue(coachMolent.systemPrompt.contains("Grinder Calibration Reference (Molent G50 / G50+"))
+        val coachPlain = AiPrompts.buildCoachPrompts(bean, plainMolent, emptyList())
+        assertFalse(coachPlain.systemPrompt.contains("Grinder Calibration Reference (Molent G50"))
 
-        val starterOther = AiPrompts.buildStarterRecipePrompts(bean, otherStation)
-        assertTrue(starterOther.userPrompt.contains("1Zpresso JX-Pro"))
-        assertFalse(starterOther.systemPrompt.contains("Grinder Calibration Reference (Molent G50"))
+        val starterCustom = AiPrompts.buildStarterRecipePrompts(bean, customStation)
+        assertTrue(starterCustom.systemPrompt.contains("User-Provided Grinder Calibration Note"))
+        assertTrue(starterCustom.systemPrompt.contains(customNote))
 
-        val coachOther = AiPrompts.buildCoachPrompts(bean, otherStation, emptyList())
-        assertFalse(coachOther.systemPrompt.contains("Grinder Calibration Reference (Molent G50"))
+        val coachCustom = AiPrompts.buildCoachPrompts(bean, customStation, emptyList())
+        assertTrue(coachCustom.systemPrompt.contains(customNote))
+
+        val parseCustom = AiPrompts.buildBrewParsePrompts("15g 240g 2:50", customStation, listOf(bean))
+        assertTrue(parseCustom.systemPrompt.contains(customNote))
     }
 }

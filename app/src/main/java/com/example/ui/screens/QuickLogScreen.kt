@@ -3,8 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,8 +28,6 @@ import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -45,8 +43,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,7 +89,6 @@ import com.example.ui.theme.CopperLight
 import com.example.ui.theme.DialInMonoStyle
 import com.example.ui.theme.EspressoBorder
 import com.example.ui.theme.EspressoSurface
-import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.GoldSweetSpot
 import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageReady
@@ -129,7 +124,10 @@ fun QuickLogScreen(
         grindPhotoData: String,
         tastingNotes: List<String>,
         rating: Int,
-        notes: String
+        notes: String,
+        waterProfile: String,
+        equipmentDetail: String,
+        tdsPercent: Double?
     ) -> Unit,
     onPinFeedbackSweetSpot: () -> Unit,
     onDismissFeedback: () -> Unit,
@@ -238,6 +236,10 @@ fun QuickLogScreen(
     val actualNotes = actualNotesList.toSet()
     var rating by rememberSaveable { mutableIntStateOf(4) }
     var notesText by rememberSaveable { mutableStateOf("") }
+    var detailsExpanded by rememberSaveable { mutableStateOf(false) }
+    var waterProfile by rememberSaveable { mutableStateOf("") }
+    var equipmentDetail by rememberSaveable { mutableStateOf("") }
+    var tdsText by rememberSaveable { mutableStateOf("") }
     var showTextParser by rememberSaveable { mutableStateOf(false) }
     var freeTextInput by rememberSaveable { mutableStateOf("") }
     var textParseError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -483,142 +485,59 @@ fun QuickLogScreen(
         }
 
         if (isAiConfigured) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = EspressoSurface,
-                border = BorderStroke(1.dp, CopperLight.copy(alpha = if (showTextParser) 0.55f else 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                showTextParser = !showTextParser
-                                textParseError = null
+            QuickLogTextParserCard(
+                expanded = showTextParser,
+                onToggle = {
+                    showTextParser = !showTextParser
+                    textParseError = null
+                },
+                rawInput = freeTextInput,
+                onInputChange = { freeTextInput = it },
+                errorMessage = textParseError,
+                isParsing = isParsingBrewText,
+                onApply = {
+                    textParseError = null
+                    onParseBrewText(
+                        freeTextInput,
+                        activeStation,
+                        orderedBeans,
+                        { usage ->
+                            val p = usage.data
+                            p.beanId?.let { onSelectBean(it) }
+                            p.doseG?.let { doseG = it }
+                            p.yieldG?.let { yieldG = it }
+                            p.timeSeconds?.let { timeSeconds = it }
+                            p.grindSetting?.let { grindSetting = it }
+                            p.waterTempC?.let {
+                                useTemp = true
+                                waterTempC = it
                             }
-                            .padding(horizontal = 4.dp)
-                            .testTag("ai_brew_text_toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = CopperLight,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.ai_brew_text_toggle),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CopperLight
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDropDown,
-                            contentDescription = null,
-                            tint = CopperLight
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showTextParser) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = freeTextInput,
-                                onValueChange = { freeTextInput = it.take(700) },
-                                placeholder = { Text(stringResource(R.string.ai_brew_text_hint)) },
-                                minLines = 2,
-                                maxLines = 4,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ai_brew_text_input")
-                            )
-                            textParseError?.let { err ->
-                                Text(
-                                    text = err,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TerracottaWarn
+                            if (p.tastingNotes.isNotEmpty()) {
+                                actualNotesList = ArrayList(
+                                    p.tastingNotes
+                                        .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
+                                        .distinct()
                                 )
                             }
-                            Button(
-                                onClick = {
-                                    textParseError = null
-                                    onParseBrewText(
-                                        freeTextInput,
-                                        activeStation,
-                                        orderedBeans,
-                                        { usage ->
-                                            val p = usage.data
-                                            p.beanId?.let { onSelectBean(it) }
-                                            p.doseG?.let { doseG = it }
-                                            p.yieldG?.let { yieldG = it }
-                                            p.timeSeconds?.let { timeSeconds = it }
-                                            p.grindSetting?.let { grindSetting = it }
-                                            p.waterTempC?.let {
-                                                useTemp = true
-                                                waterTempC = it
-                                            }
-                                            if (p.tastingNotes.isNotEmpty()) {
-                                                actualNotesList = ArrayList(
-                                                    p.tastingNotes
-                                                        .take(PerkUpFlavorCatalog.MAX_SELECTED_NOTES)
-                                                        .distinct()
-                                                )
-                                            }
-                                            p.rating?.let { rating = it }
-                                            p.notes?.let { notesText = it }
-                                            ratioLocked = false
-                                            showTextParser = false
-                                            freeTextInput = ""
-                                            onShowMessage(
-                                                context.getString(
-                                                    R.string.ai_brew_text_filled,
-                                                    p.filledFieldsCount(),
-                                                    usage.displayModelLabel(
-                                                        context.getString(R.string.ai_fallback_used_suffix)
-                                                    )
-                                                )
-                                            )
-                                        },
-                                        { err -> textParseError = err }
+                            p.rating?.let { rating = it }
+                            p.notes?.let { notesText = it }
+                            ratioLocked = false
+                            showTextParser = false
+                            freeTextInput = ""
+                            onShowMessage(
+                                context.getString(
+                                    R.string.ai_brew_text_filled,
+                                    p.filledFieldsCount(),
+                                    usage.displayModelLabel(
+                                        context.getString(R.string.ai_fallback_used_suffix)
                                     )
-                                },
-                                enabled = !isParsingBrewText && freeTextInput.isNotBlank(),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("ai_brew_text_apply_button")
-                            ) {
-                                if (isParsingBrewText) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(stringResource(R.string.ai_brew_text_parsing))
-                                } else {
-                                    Text(stringResource(R.string.ai_brew_text_apply))
-                                }
-                            }
-                        }
-                    }
+                                )
+                            )
+                        },
+                        { err -> textParseError = err }
+                    )
                 }
-            }
+            )
         }
 
         // Quick Fill Actions: Sweet Spot, Duplicate Last Brew & AI Starter Recipe
@@ -763,41 +682,13 @@ fun QuickLogScreen(
             }
 
             starterSuggestionBanner?.let { usage ->
-                val s = usage.data
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CopperContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, CopperLight.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (s.grindHint.isNotBlank()) {
-                            Text(
-                                text = stringResource(R.string.ai_starter_grind_hint, s.grindHint),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = CopperLight
-                            )
-                        }
-                        if (s.rationale.isNotBlank()) {
-                            Text(
-                                text = s.rationale,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = stringResource(
-                                R.string.ai_coach_model_badge,
-                                usage.displayModelLabel(stringResource(R.string.ai_fallback_used_suffix))
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                QuickLogStarterBanner(
+                    usage = usage,
+                    grindUnitLabel = stringResource(grindUnit.labelRes),
+                    onApplyGrind = { suggested ->
+                        grindSetting = suggested
                     }
-                }
+                )
             }
         }
 
@@ -857,86 +748,25 @@ fun QuickLogScreen(
         }
 
         // Target Ratio Lock Bar (bidirectional: editing dose or yield updates the other to keep target ratio)
-        val ratioPresets = remember(method) {
-            if (method == BrewMethod.ESPRESSO) listOf(1.8, 2.0, 2.2, 2.5)
-            else listOf(15.0, 16.0, 17.0)
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = ratioLocked,
-                    onClick = {
-                        val next = !ratioLocked
-                        ratioLocked = next
-                        if (next) {
-                            val currentRatio = DialInEngine.calculateRatio(doseG, yieldG)
-                            if (currentRatio > 0.0) targetRatio = DialInEngine.roundTo2(currentRatio)
-                            yieldG = DialInEngine.calculateLockedYield(doseG, targetRatio)
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (ratioLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = if (ratioLocked) {
-                                stringResource(R.string.log_ratio_locked_fmt, DialInEngine.formatRatio(targetRatio))
-                            } else {
-                                stringResource(R.string.log_ratio_lock)
-                            },
-                            maxLines = 1
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = CopperContainer,
-                        selectedLabelColor = CopperLight,
-                        selectedLeadingIconColor = CopperLight
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("ratio_lock_chip")
-                )
-
-                ratioPresets.forEach { preset ->
-                    val isPresetSelected = ratioLocked && kotlin.math.abs(targetRatio - preset) < 0.05
-                    FilterChip(
-                        selected = isPresetSelected,
-                        onClick = {
-                            targetRatio = preset
-                            ratioLocked = true
-                            yieldG = DialInEngine.calculateLockedYield(doseG, preset)
-                        },
-                        label = { Text("1:${DialInEngine.formatNumber(preset)}", maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SageContainer,
-                            selectedLabelColor = SageReady
-                        ),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
+        QuickLogRatioLockBar(
+            method = method,
+            ratioLocked = ratioLocked,
+            targetRatio = targetRatio,
+            onToggleLock = {
+                val next = !ratioLocked
+                ratioLocked = next
+                if (next) {
+                    val currentRatio = DialInEngine.calculateRatio(doseG, yieldG)
+                    if (currentRatio > 0.0) targetRatio = DialInEngine.roundTo2(currentRatio)
+                    yieldG = DialInEngine.calculateLockedYield(doseG, targetRatio)
                 }
+            },
+            onSelectPreset = { preset ->
+                targetRatio = preset
+                ratioLocked = true
+                yieldG = DialInEngine.calculateLockedYield(doseG, preset)
             }
-            if (!ratioLocked) {
-                Text(
-                    text = stringResource(R.string.log_ratio_unlock_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-            }
-        }
+        )
 
         // Tactile One-Handed Steppers with Direct 2-Decimal Manual Input
         Row(
@@ -1093,6 +923,20 @@ fun QuickLogScreen(
             )
         }
 
+        // Collapsible Optional Brew Details (water profile, equipment detail, TDS/EY%)
+        QuickLogOptionalDetailsCard(
+            expanded = detailsExpanded,
+            onToggle = { detailsExpanded = !detailsExpanded },
+            doseG = doseG,
+            yieldG = yieldG,
+            waterProfile = waterProfile,
+            onWaterProfileChange = { waterProfile = it },
+            equipmentDetail = equipmentDetail,
+            onEquipmentDetailChange = { equipmentDetail = it },
+            tdsText = tdsText,
+            onTdsTextChange = { tdsText = it }
+        )
+
         // Optional Grind Setting Photo (Camera or Zero-Permission Photo Picker)
         PhotoAttachmentRow(
             label = stringResource(R.string.photo_grind_label),
@@ -1193,6 +1037,7 @@ fun QuickLogScreen(
         // Primary Save Action
         Button(
             onClick = {
+                val parsedTds = DialInEngine.parseDecimalInput(tdsText)?.takeIf { it in 0.0..25.0 }
                 onSaveBrew(
                     activeStation,
                     selectedBean,
@@ -1205,13 +1050,20 @@ fun QuickLogScreen(
                     grindPhotoData,
                     actualNotes.toList(),
                     rating,
-                    notesText
+                    notesText,
+                    waterProfile.trim(),
+                    equipmentDetail.trim(),
+                    parsedTds
                 )
                 actualNotesList = ArrayList()
                 rating = 4
                 notesText = ""
                 grindPhotoId = ""
                 grindPhotoData = ""
+                waterProfile = ""
+                equipmentDetail = ""
+                tdsText = ""
+                detailsExpanded = false
             },
             enabled = !isBusy,
             shape = RoundedCornerShape(18.dp),

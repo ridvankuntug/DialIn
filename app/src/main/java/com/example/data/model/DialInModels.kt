@@ -197,6 +197,7 @@ data class BrewStation(
     val descalingThreshold: Int = 200,
     val grinderCleanCount: Int = 0,
     val grinderCleanThreshold: Int = 100,
+    val grinderCalibrationNote: String = "",
     val photoId: String = "",
     val photoData: String = "",
     @ServerTimestamp val lastCleanedAt: Timestamp? = null,
@@ -268,6 +269,9 @@ data class BrewLog(
     val timeSeconds: Int = 28,
     val grindSetting: Double = 10.0,
     val waterTempC: Double? = null,
+    val waterProfile: String = "",
+    val equipmentDetail: String = "",
+    val tdsPercent: Double? = null,
     val grindPhotoId: String = "",
     val grindPhotoData: String = "",
     val tastingNotes: List<String> = emptyList(),
@@ -279,6 +283,13 @@ data class BrewLog(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun ratio(): Double = if (doseG > 0.0) yieldG / doseG else 0.0
+    fun extractionYieldPercent(): Double? {
+        val tds = tdsPercent ?: return null
+        if (doseG <= 0.0 || yieldG <= 0.0 || tds <= 0.0) return null
+        return kotlin.math.round(((yieldG * tds) / doseG) * 100.0) / 100.0
+    }
+    fun hasBrewDetails(): Boolean =
+        waterProfile.isNotBlank() || equipmentDetail.isNotBlank() || (tdsPercent != null && tdsPercent > 0.0)
     fun hasAnyGrindPhoto(): Boolean = grindPhotoId.isNotBlank() || grindPhotoData.isNotBlank()
     fun actualNotesEnum(): List<TastingNote> =
         tastingNotes.mapNotNull { TastingNote.fromKey(it) }

@@ -151,11 +151,23 @@
     <string name="log_ratio_locked_fmt">Locked (%1$s)</string>
     <string name="log_ratio_unlock_hint">When Ratio Lock is on, editing either dose or yield automatically updates the other to keep the ratio.</string>
     <string name="log_recipe_loaded">Selected recipe loaded into form</string>
+    <string name="log_details_toggle">Details (Optional)</string>
+    <string name="log_water_profile_label">Water Profile (Optional)</string>
+    <string name="log_water_profile_hint">e.g. 65 ppm, soft filtered</string>
+    <string name="log_equipment_detail_label">Equipment Detail (Optional)</string>
+    <string name="log_equipment_detail_hint">e.g. V60-02, Cafec Abaca / 18g VST basket</string>
+    <string name="log_tds_label">TDS % (Optional)</string>
+    <string name="log_tds_hint">e.g. 1.38</string>
+    <string name="log_ey_badge_fmt">EY: %1$s%%</string>
+    <string name="log_tds_badge_fmt">TDS: %1$s%%</string>
 
     <!-- Beans Screen -->
     <string name="beans_title">Bean Jars</string>
     <string name="beans_add">Add Bean</string>
     <string name="beans_filter_all">All</string>
+    <string name="beans_hide_empty">Hide empty</string>
+    <string name="beans_hidden_empty_fmt">%1$d empty hidden</string>
+    <string name="beans_all_empty_hidden">All beans are empty. Turn off \"Hide empty\" to view them.</string>
     <string name="beans_section_espresso">Espresso Beans</string>
     <string name="beans_section_filter">Filter Beans</string>
     <string name="beans_status_resting">Resting (%1$d days left)</string>
@@ -232,6 +244,9 @@
     <string name="stations_form_grinder_hint">Enter grinder name</string>
     <string name="stations_form_unit">Grind Unit</string>
     <string name="stations_form_threshold">Backflush Threshold (shots)</string>
+    <string name="stations_form_calibration_label">AI Grinder Calibration Note (Optional)</string>
+    <string name="stations_form_calibration_hint">Describe your grinder click/step scale, zero point, or conversion notes for AI recipes and coaching.</string>
+    <string name="stations_calibration_badge">AI note active</string>
     <string name="stations_maintenance_label">Group / Backflush</string>
     <string name="stations_maintenance_due">Due</string>
     <string name="stations_maintenance_reset">Reset Counter</string>
@@ -289,6 +304,10 @@
     <string name="history_filter_station_all">Station: All</string>
     <string name="history_filter_bean_all">Bean: All</string>
     <string name="history_brew_again">Brew Again</string>
+    <string name="history_sort_newest">Newest</string>
+    <string name="history_sort_rating">Top Rated</string>
+    <string name="history_sort_fastest">Fastest</string>
+    <string name="history_sort_slowest">Slowest</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
@@ -388,6 +407,8 @@
     <string name="action_close">Close</string>
     <string name="action_edit">Edit</string>
     <string name="action_delete">Delete</string>
+    <string name="action_undo">Undo</string>
+    <string name="undo_restored_msg">Action undone.</string>
     <string name="error_generic">Action failed. Check your connection and try again.</string>
     <string name="loading">Loading…</string>
     <string name="loading_saving">Saving…</string>
@@ -477,6 +498,7 @@
     <string name="ai_starter_loading">Preparing…</string>
     <string name="ai_starter_applied">Starter recipe applied (%1$s)</string>
     <string name="ai_starter_grind_hint">Grind hint: %1$s</string>
+    <string name="ai_starter_apply_grind_fmt">Apply Grind (%1$s)</string>
     <string name="ai_coach_button">AI Barista Coach</string>
     <string name="ai_coach_loading">Analyzing brew telemetry…</string>
     <string name="ai_coach_title">AI Dial-In Coach</string>
