@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -67,6 +69,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,7 +79,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -808,15 +813,26 @@ private fun AuthenticatedApp(
                             contentBody(
                                 Modifier
                                     .weight(1f)
-                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             )
                         }
                     } else {
+                        val density = LocalDensity.current
+                        var navBarHeightPx by remember { mutableIntStateOf(0) }
+                        val imeBottomPx = WindowInsets.ime.getBottom(density)
+                        val extraImeBottomDp = with(density) {
+                            (imeBottomPx - navBarHeightPx).coerceAtLeast(0).toDp()
+                        }
                         Column(modifier = Modifier.fillMaxSize()) {
-                            contentBody(Modifier.weight(1f))
+                            contentBody(
+                                Modifier
+                                    .weight(1f)
+                                    .padding(bottom = extraImeBottomDp)
+                            )
                             NavigationBar(
                                 containerColor = EspressoSurface,
-                                windowInsets = WindowInsets.navigationBars
+                                windowInsets = WindowInsets.navigationBars,
+                                modifier = Modifier.onSizeChanged { navBarHeightPx = it.height }
                             ) {
                                 MainTab.entries.forEach { tab ->
                                     val selected = selectedTab == tab

@@ -96,12 +96,38 @@ object AiPrompts {
         return PromptPair(system, user)
     }
 
+    internal fun grinderCalibrationNote(grinderName: String?, grindUnit: String?): String? {
+        val normalized = grinderName.orEmpty()
+            .lowercase(Locale.US)
+            .replace(Regex("[\\s_-]+"), "")
+        if (normalized.isBlank()) return null
+        val isMolentG50 = normalized.contains("molentg50") ||
+            (normalized.contains("molent") && normalized.contains("g50")) ||
+            normalized == "g50+" ||
+            normalized == "g50plus"
+        if (!isMolentG50) return null
+        val unitLabel = grindUnit?.takeIf { it.isNotBlank() } ?: "click"
+        return """
+            Grinder Calibration Reference (Molent G50 / G50+ — proportional fallback when user logs lack a closer baseline):
+            - Never output raw Comandante C40 click values for Molent G50/G50+. Because Molent G50/G50+ advances 0.07 mm (70 µm) per click (16 clicks/turn) with a nonlinear burr-opening slope, scale continuously relative to C40 rather than using rigid boxes:
+              • Tight/near-zero (C40 ≤ 10): ~55%-65% of C40 (×0.60, e.g., C40 10 -> ~6 $unitLabel).
+              • Transition zone (C40 11-17): multiplier ramps smoothly from ~0.65× up to ~1.55×.
+              • Medium/Filter & Pour-Over (C40 18-26): +45% to +65% (×1.45-1.65, center ~1.55×; e.g., C40 20-24 -> ~31-37 $unitLabel; step ratio ~1.55 Molent clicks per 1 C40 click).
+              • Coarse (C40 ≥ 28): ~+50% to +55% (×1.50-1.55, e.g., C40 32 -> ~48-50 $unitLabel).
+            - Allow ±2-3 $unitLabel tolerance for individual zero-point calibration; always prioritize the user's own logged grind settings first and adjust proportionally (±1-3 $unitLabel for fine dial-in, ±4-6 for larger shifts).
+        """.trimIndent()
+    }
+
     fun buildStarterRecipePrompts(
         bean: Bean,
         station: BrewStation
     ): PromptPair {
         val lang = if (isTurkishLocale()) "Turkish" else "English"
         val resting = DialInEngine.calculateRestingStatus(bean)
+        val grinderLabel = station.grinderName.ifBlank { "Unspecified" }
+        val calibrationBlock = grinderCalibrationNote(station.grinderName, station.grindUnit)
+            ?.let { "\n            $it" }
+            .orEmpty()
         val system = """
             You are an expert specialty coffee barista suggesting a practical starter dial-in recipe.
             Respond in $lang.
@@ -115,15 +141,16 @@ object AiPrompts {
               "rationale": string
             }
             Rules:
-            - Tailor doseG, yieldG, timeSeconds, waterTempC to the station method (${station.methodEnum().wireValue}), machine (${station.machineName}), and grinder (${station.grinderName}, unit=${station.grindUnit}).
+            - Tailor doseG, yieldG, timeSeconds, waterTempC, and grindHint strictly to the station method (${station.methodEnum().wireValue}), machine (${station.machineName}), and exact grinder ($grinderLabel, unit=${station.grindUnit}).
+            - Never default to Comandante C40 click numbers unless the station grinder is actually a Comandante.
             - Note that users may brew filter beans on an espresso machine or vice versa depending on active station method.
-            - Keep "grindHint" concise (max 60 chars, e.g., "Orta-ince başlangıç; ekipmanına göre ince ayarla").
+            - Keep "grindHint" concise (max 70 chars) with a practical starting setting calibrated for $grinderLabel (${station.grindUnit}).
             - Keep "rationale" concise (1-2 clear sentences referencing bean roast age/origin/process).
-            - Output raw JSON only.
+            - Output raw JSON only.$calibrationBlock
         """.trimIndent()
 
         val user = """
-            Station: ${station.name} | Method: ${station.method} | Machine: ${station.machineName} | Grinder: ${station.grinderName} (${station.grindUnit})
+            Station: ${station.name} | Method: ${station.method} | Machine: ${station.machineName} | Grinder: $grinderLabel (${station.grindUnit})
             Bean: ${bean.name} by ${bean.roaster}
             Roast date: ${bean.roastDate} (${resting.daysSinceRoast} days since roast, degassing target ${bean.degassingDays} days)
             Origin: ${bean.originSummary().ifBlank { "Unspecified" }}
@@ -139,6 +166,11 @@ object AiPrompts {
     ): PromptPair {
         val lang = if (isTurkishLocale()) "Turkish" else "English"
         val resting = DialInEngine.calculateRestingStatus(bean)
+        val grinderLabel = station?.grinderName?.ifBlank { "Unspecified" } ?: "Unspecified"
+        val grindUnitLabel = station?.grindUnit ?: "steps/clicks"
+        val calibrationBlock = grinderCalibrationNote(station?.grinderName, station?.grindUnit)
+            ?.let { "\n            $it" }
+            .orEmpty()
         val logsBlock = recentLogs.take(6).mapIndexed { index, log ->
             val temp = log.waterTempC?.let { "${DialInEngine.formatNumber(it)}C" } ?: "-"
             val notes = log.tastingNotes.joinToString(", ").ifBlank { "-" }
@@ -159,13 +191,13 @@ object AiPrompts {
             }
             Rules:
             - Compare the latest brew with earlier brews of this bean to identify trends (e.g. grind shifts, extraction speed, resting/degassing age).
-            - Reference concrete numbers and the grinder unit (${station?.grindUnit ?: "steps/clicks"}) when suggesting next adjustments.
-            - Keep "headline" under 65 chars, "advice" 2-3 clear actionable sentences, and "suggestedTweak" a 1-line summary (e.g., "Öğütme -0.5 · Sıcaklık 94°C").
-            - Output raw JSON only.
+            - Reference concrete numbers calibrated strictly to the user's grinder ($grinderLabel) and unit ($grindUnitLabel) as well as their logged grind numbers — never assume Comandante C40 click values unless the grinder is a Comandante.
+            - Keep "headline" under 65 chars, "advice" 2-3 clear actionable sentences, and "suggestedTweak" a 1-line summary (e.g., "Öğütme -1 klik · Sıcaklık 94°C").
+            - Output raw JSON only.$calibrationBlock
         """.trimIndent()
 
         val user = """
-            Active Station: ${station?.let { "${it.name} | ${it.method} | ${it.machineName} / ${it.grinderName} (${it.grindUnit})" } ?: "Unspecified"}
+            Active Station: ${station?.let { "${it.name} | ${it.method} | ${it.machineName} / $grinderLabel (${it.grindUnit})" } ?: "Unspecified"}
             Bean: ${bean.name} (${bean.roaster}) | Bean Method: ${bean.method}
             Roast Date: ${bean.roastDate} (${resting.daysSinceRoast} days old; degassing=${bean.degassingDays}d)
             Origin/Process: ${bean.originSummary().ifBlank { "Unspecified" }}
