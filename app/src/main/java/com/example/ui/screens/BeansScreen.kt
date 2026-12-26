@@ -120,6 +120,7 @@ fun BeansScreen(
     coachState: AiCoachUiState = AiCoachUiState.Idle,
     onAskAiCoach: (Bean, BrewStation?) -> Unit = { _, _ -> },
     onClearCoach: () -> Unit = {},
+    onBrewBean: (Bean) -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     var methodFilterName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -386,6 +387,11 @@ fun BeansScreen(
             onDismiss = {
                 onClearCoach()
                 detailBeanId = null
+            },
+            onBrew = {
+                onClearCoach()
+                detailBeanId = null
+                onBrewBean(fresh)
             },
             onRestock = { restockingBeanId = fresh.id },
             onEdit = { editingBeanId = fresh.id },

@@ -720,6 +720,7 @@ private fun AuthenticatedApp(
                                                 aiVm.askBrewCoach(context, bn, st, bnLogs)
                                             },
                                             onClearCoach = { aiVm.clearCoachState() },
+                                            onBrewBean = { bean -> vm.startBrewForBean(bean) },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }

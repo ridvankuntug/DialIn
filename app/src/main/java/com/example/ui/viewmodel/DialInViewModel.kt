@@ -450,6 +450,25 @@ class DialInViewModel(
         _selectedTab.value = MainTab.LOG
     }
 
+    fun startBrewForBean(bean: Bean) {
+        val stations = (stationsState.value as? UiState.Success)?.data.orEmpty()
+        val targetStationId = resolveStationIdForBean(
+            bean = bean,
+            activeStationId = _activeStationId.value,
+            stations = stations
+        )
+        if (!targetStationId.isNullOrBlank() && targetStationId != _activeStationId.value) {
+            selectActiveStation(targetStationId)
+        }
+        selectBean(bean.id)
+        _preloadedRecipe.value = null
+        if (_lastSavedFeedback.value?.beanId != bean.id) {
+            _lastSavedFeedback.value = null
+        }
+        _brewSubTab.value = BrewSubTab.NEW_BREW
+        _selectedTab.value = MainTab.LOG
+    }
+
     fun consumePreloadedRecipe() {
         _preloadedRecipe.value = null
     }
@@ -1253,6 +1272,26 @@ class DialInViewModel(
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
+
+    companion object {
+        fun resolveStationIdForBean(
+            bean: Bean,
+            activeStationId: String?,
+            stations: List<BrewStation>
+        ): String? {
+            val linkedId = bean.stationId
+            if (!linkedId.isNullOrBlank() && stations.any { it.id == linkedId }) {
+                return linkedId
+            }
+            val current = stations.firstOrNull { it.id == activeStationId }
+            if (current != null && current.methodEnum() == bean.methodEnum()) {
+                return current.id
+            }
+            return stations.firstOrNull { it.methodEnum() == bean.methodEnum() }?.id
+                ?: current?.id
+                ?: stations.firstOrNull()?.id
+        }
+    }
 }
 
 private data class CoreSyncSnapshot(

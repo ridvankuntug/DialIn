@@ -175,6 +175,7 @@
     <string name="beans_status_low">Bitmek Üzere</string>
     <string name="beans_status_empty">Tükendi</string>
     <string name="beans_remaining_fmt">%1$s g kaldı</string>
+    <string name="beans_brew_action">Bu Çekirdekle Demle</string>
     <string name="beans_restock_action">+ Stok Ekle</string>
     <string name="beans_edit_action">Düzenle</string>
     <string name="beans_restock_title">Yeni Paket / Stok Ekle</string>

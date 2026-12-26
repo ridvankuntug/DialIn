@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
@@ -97,6 +98,7 @@ fun BeanDetailSheet(
     onAskAiCoach: (BrewStation?) -> Unit = {},
     onClearCoach: () -> Unit = {},
     onDismiss: () -> Unit,
+    onBrew: () -> Unit = {},
     onRestock: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -235,46 +237,69 @@ fun BeanDetailSheet(
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = onRestock,
+                    onClick = onBrew,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("detail_restock_button")
+                        .testTag("detail_brew_bean_button")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.beans_restock_action))
+                    Icon(Icons.Rounded.Coffee, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.beans_brew_action))
                 }
-                OutlinedButton(
-                    onClick = onEdit,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, EspressoBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(stringResource(R.string.beans_edit_action), color = MaterialTheme.colorScheme.onSurface)
-                }
-                OutlinedButton(
-                    onClick = onDelete,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("detail_delete_bean_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = stringResource(R.string.beans_delete_action),
-                        tint = TerracottaWarn,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    OutlinedButton(
+                        onClick = onRestock,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CopperPrimary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("detail_restock_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = CopperLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.beans_restock_action), color = CopperLight)
+                    }
+                    OutlinedButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, EspressoBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.beans_edit_action), color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, TerracottaWarn.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("detail_delete_bean_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = stringResource(R.string.beans_delete_action),
+                            tint = TerracottaWarn,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 

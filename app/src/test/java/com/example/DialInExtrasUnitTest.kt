@@ -152,4 +152,39 @@ class DialInExtrasUnitTest {
         assertNull(com.example.data.DialInEngine.extractSuggestedGrindSetting("medium-fine like table salt"))
         assertNull(com.example.data.DialInEngine.extractSuggestedGrindSetting(""))
     }
+
+    @Test
+    fun resolveStationIdForBean_prefersLinkedStationThenMethodMatch() {
+        val espresso1 = BrewStation(id = "s_esp_1", name = "Espresso 1", method = "ESPRESSO")
+        val espresso2 = BrewStation(id = "s_esp_2", name = "Espresso 2", method = "ESPRESSO")
+        val filter1 = BrewStation(id = "s_flt_1", name = "V60", method = "FILTER")
+        val stations = listOf(espresso1, espresso2, filter1)
+
+        // Linked station takes priority even if another station is active
+        val linkedBean = Bean(id = "b1", name = "House Esp", method = "ESPRESSO", stationId = "s_esp_2")
+        assertEquals(
+            "s_esp_2",
+            com.example.ui.viewmodel.DialInViewModel.resolveStationIdForBean(linkedBean, "s_esp_1", stations)
+        )
+
+        // Unlinked bean keeps active station when methods match
+        val unlinkedEspresso = Bean(id = "b2", name = "Guest Esp", method = "ESPRESSO", stationId = null)
+        assertEquals(
+            "s_esp_2",
+            com.example.ui.viewmodel.DialInViewModel.resolveStationIdForBean(unlinkedEspresso, "s_esp_2", stations)
+        )
+
+        // Unlinked filter bean switches away from espresso station to matching filter station
+        val filterBean = Bean(id = "b3", name = "Kenya", method = "FILTER", stationId = null)
+        assertEquals(
+            "s_flt_1",
+            com.example.ui.viewmodel.DialInViewModel.resolveStationIdForBean(filterBean, "s_esp_1", stations)
+        )
+
+        // Falls back to current active station if no station matches the bean's method
+        assertEquals(
+            "s_esp_1",
+            com.example.ui.viewmodel.DialInViewModel.resolveStationIdForBean(filterBean, "s_esp_1", listOf(espresso1))
+        )
+    }
 }

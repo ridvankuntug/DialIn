@@ -175,6 +175,7 @@
     <string name="beans_status_low">Running Low</string>
     <string name="beans_status_empty">Empty</string>
     <string name="beans_remaining_fmt">%1$s g left</string>
+    <string name="beans_brew_action">Brew This Bean</string>
     <string name="beans_restock_action">+ Restock</string>
     <string name="beans_edit_action">Edit</string>
     <string name="beans_restock_title">New Bag / Restock</string>
