@@ -187,4 +187,55 @@ class DialInExtrasUnitTest {
             com.example.ui.viewmodel.DialInViewModel.resolveStationIdForBean(filterBean, "s_esp_1", listOf(espresso1))
         )
     }
+
+    @Test
+    fun coreTastingNotes_completeOrderedListAndNormalizesBodyAndExtractionTerms() {
+        val entries = com.example.data.model.TastingNote.entries
+        val ordered = com.example.data.model.TastingNote.orderedList()
+        assertEquals(entries.toSet(), ordered.toSet())
+        assertEquals(entries.size, ordered.size)
+        assertEquals(entries.size, entries.map { it.key }.distinct().size)
+
+        val normalizedTr = com.example.ai.AiJsonParsers.normalizeTastingNotes(
+            listOf(
+                "Gövdeli",
+                "Kremamsı",
+                "İpeksi",
+                "Şurupsi",
+                "Canlı Asidite",
+                "Temiz Bitiş",
+                "Uzun Bitiş",
+                "Buruk",
+                "Tuzlu",
+                "Keskin",
+                "Bulanık",
+                "Sönük"
+            )
+        )
+        assertEquals(
+            listOf(
+                "full_bodied",
+                "creamy",
+                "silky",
+                "syrupy",
+                "bright",
+                "clean",
+                "lingering",
+                "astringent",
+                "salty",
+                "sharp",
+                "muddy",
+                "flat"
+            ),
+            normalizedTr
+        )
+
+        val normalizedEn = com.example.ai.AiJsonParsers.normalizeTastingNotes(
+            listOf("Full-Bodied", "Bright Acidity", "Clean Finish", "Astringent", "Flat")
+        )
+        assertEquals(
+            listOf("full_bodied", "bright", "clean", "astringent", "flat"),
+            normalizedEn
+        )
+    }
 }

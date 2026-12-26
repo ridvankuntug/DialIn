@@ -155,12 +155,14 @@ object DialInEngine {
         waterTempC: Double? = null
     ): DialInResult {
         val ratio = calculateRatio(doseG, yieldG)
-        val hasSour = TastingNote.SOUR in tastingNotes
+        val hasSour = TastingNote.SOUR in tastingNotes || TastingNote.SALTY in tastingNotes
         val hasBitter = TastingNote.BITTER in tastingNotes
-        val hasDry = TastingNote.DRY in tastingNotes
+        val hasDry = TastingNote.DRY in tastingNotes || TastingNote.ASTRINGENT in tastingNotes
         val hasWatery = TastingNote.WATERY in tastingNotes
         val hasSweetOrBalanced =
-            TastingNote.BALANCED in tastingNotes || TastingNote.SWEET in tastingNotes
+            TastingNote.BALANCED in tastingNotes ||
+                TastingNote.SWEET in tastingNotes ||
+                TastingNote.CLEAN in tastingNotes
 
         return if (method == BrewMethod.ESPRESSO) {
             when {
@@ -310,14 +312,39 @@ object DialInEngine {
             val tasteChange = when {
                 TastingNote.BITTER in added && TastingNote.BITTER !in prevNotes ->
                     "Tat acılaştı"
+                TastingNote.ASTRINGENT in added && TastingNote.ASTRINGENT !in prevNotes ->
+                    "Burukluk arttı"
                 TastingNote.SOUR in added && TastingNote.SOUR !in prevNotes ->
                     "Tat ekşileşti"
+                TastingNote.SALTY in added && TastingNote.SALTY !in prevNotes ->
+                    "Tuzlu/az çözünmüş tat belirdi"
                 TastingNote.DRY in added ->
                     "Bitiş daha kuru oldu"
+                TastingNote.SHARP in added ->
+                    "Keskinlik arttı"
+                TastingNote.MUDDY in added ->
+                    "Fincan bulanıklaştı"
+                TastingNote.FLAT in added ->
+                    "Tat profili sönükleşti"
                 TastingNote.WATERY in added ->
                     "Gövde daha sulu oldu"
-                TastingNote.BALANCED in added && (TastingNote.SOUR in removed || TastingNote.BITTER in removed) ->
+                TastingNote.BALANCED in added &&
+                    (TastingNote.SOUR in removed || TastingNote.BITTER in removed || TastingNote.ASTRINGENT in removed) ->
                     "Ekşi/acı azaldı, fincan dengelendi"
+                TastingNote.CLEAN in added ->
+                    "Bitiş daha temiz oldu"
+                TastingNote.FULL_BODIED in added ->
+                    "Gövde belirgin arttı"
+                TastingNote.CREAMY in added ->
+                    "Kremamsı doku öne çıktı"
+                TastingNote.SILKY in added ->
+                    "Doku daha ipeksi oldu"
+                TastingNote.SYRUPY in added ->
+                    "Şurupsi yoğunluk arttı"
+                TastingNote.BRIGHT in added ->
+                    "Canlı asidite öne çıktı"
+                TastingNote.LINGERING in added ->
+                    "Bitiş daha uzun ve kalıcı oldu"
                 TastingNote.SWEET in added ->
                     "Tatlılık belirgin arttı"
                 TastingNote.FRUITY in added ->

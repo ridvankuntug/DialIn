@@ -48,8 +48,20 @@ enum class TastingNote(
 ) {
     BITTER("bitter", R.string.note_bitter, TerracottaWarn, -2),
     SOUR("sour", R.string.note_sour, AmberResting, -2),
+    SALTY("salty", R.string.note_salty, Color(0xFFD4894A), -2),
+    ASTRINGENT("astringent", R.string.note_astringent, Color(0xFFC95E52), -2),
     DRY("dry", R.string.note_dry, Color(0xFFB57C58), -1),
+    SHARP("sharp", R.string.note_sharp, Color(0xFFD97C54), -1),
     WATERY("watery", R.string.note_watery, WaterySlate, -1),
+    MUDDY("muddy", R.string.note_muddy, Color(0xFF8C7362), -1),
+    FLAT("flat", R.string.note_flat, Color(0xFF8E8A87), -1),
+    FULL_BODIED("full_bodied", R.string.note_full_bodied, CopperLight, 1),
+    CREAMY("creamy", R.string.note_creamy, Color(0xFFE5B887), 1),
+    SILKY("silky", R.string.note_silky, Color(0xFFC8A682), 1),
+    SYRUPY("syrupy", R.string.note_syrupy, Color(0xFFC97B4B), 1),
+    BRIGHT("bright", R.string.note_bright, Color(0xFFE6C25E), 1),
+    CLEAN("clean", R.string.note_clean, Color(0xFF5CA89A), 2),
+    LINGERING("lingering", R.string.note_lingering, Color(0xFF7CB88E), 1),
     CHOCOLATE("chocolate", R.string.note_chocolate, CocoaChoc, 1),
     FRUITY("fruity", R.string.note_fruity, BerryFruity, 1),
     SWEET("sweet", R.string.note_sweet, GoldSweetSpot, 2),
@@ -60,7 +72,26 @@ enum class TastingNote(
             entries.firstOrNull { it.key.equals(raw, ignoreCase = true) }
 
         fun orderedList(): List<TastingNote> = listOf(
-            BITTER, SOUR, DRY, SWEET, FRUITY, CHOCOLATE, BALANCED, WATERY
+            BALANCED,
+            SWEET,
+            CLEAN,
+            FULL_BODIED,
+            CREAMY,
+            SILKY,
+            SYRUPY,
+            BRIGHT,
+            LINGERING,
+            SOUR,
+            SALTY,
+            BITTER,
+            ASTRINGENT,
+            DRY,
+            SHARP,
+            WATERY,
+            MUDDY,
+            FLAT,
+            CHOCOLATE,
+            FRUITY
         )
     }
 }

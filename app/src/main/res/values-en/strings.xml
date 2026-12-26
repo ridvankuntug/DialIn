@@ -71,12 +71,24 @@
     <!-- Tasting Notes -->
     <string name="note_bitter">Bitter</string>
     <string name="note_sour">Sour</string>
+    <string name="note_salty">Salty</string>
+    <string name="note_astringent">Astringent</string>
     <string name="note_dry">Dry</string>
+    <string name="note_sharp">Sharp</string>
+    <string name="note_watery">Watery</string>
+    <string name="note_muddy">Muddy</string>
+    <string name="note_flat">Flat</string>
+    <string name="note_full_bodied">Full-Bodied</string>
+    <string name="note_creamy">Creamy</string>
+    <string name="note_silky">Silky</string>
+    <string name="note_syrupy">Syrupy</string>
+    <string name="note_bright">Bright Acidity</string>
+    <string name="note_clean">Clean Finish</string>
+    <string name="note_lingering">Lingering Finish</string>
     <string name="note_sweet">Sweet</string>
     <string name="note_fruity">Fruity</string>
     <string name="note_chocolate">Chocolatey</string>
     <string name="note_balanced">Balanced</string>
-    <string name="note_watery">Watery</string>
 
     <!-- Dial-In Recommendations -->
     <string name="rec_espresso_fast_sour">Too fast and sour: grind 1–2 steps finer.</string>

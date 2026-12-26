@@ -71,12 +71,24 @@
     <!-- Tasting Notes -->
     <string name="note_bitter">Acı</string>
     <string name="note_sour">Ekşi</string>
+    <string name="note_salty">Tuzlu</string>
+    <string name="note_astringent">Buruk</string>
     <string name="note_dry">Kuru</string>
+    <string name="note_sharp">Keskin</string>
+    <string name="note_watery">Sulu</string>
+    <string name="note_muddy">Bulanık</string>
+    <string name="note_flat">Sönük</string>
+    <string name="note_full_bodied">Gövdeli</string>
+    <string name="note_creamy">Kremamsı</string>
+    <string name="note_silky">İpeksi</string>
+    <string name="note_syrupy">Şurupsi</string>
+    <string name="note_bright">Canlı Asidite</string>
+    <string name="note_clean">Temiz Bitiş</string>
+    <string name="note_lingering">Uzun Bitiş</string>
     <string name="note_sweet">Tatlı</string>
     <string name="note_fruity">Meyvemsi</string>
     <string name="note_chocolate">Çikolatamsı</string>
     <string name="note_balanced">Dengeli</string>
-    <string name="note_watery">Sulu</string>
 
     <!-- Dial-In Recommendations -->
     <string name="rec_espresso_fast_sour">Çok hızlı ve ekşi: öğütmeyi 1–2 kademe incelt.</string>
@@ -162,7 +174,7 @@
     <string name="log_tds_badge_fmt">TDS: %%%1$s</string>
 
     <!-- Beans Screen -->
-    <string name="beans_title">Çekirdek Kavanozları</string>
+    <string name="beans_title">Çekirdekler</string>
     <string name="beans_add">Çekirdek Ekle</string>
     <string name="beans_filter_all">Tümü</string>
     <string name="beans_hide_empty">Tükenenleri gizle</string>
