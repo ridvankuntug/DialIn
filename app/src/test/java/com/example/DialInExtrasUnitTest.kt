@@ -201,7 +201,7 @@ class DialInExtrasUnitTest {
                 "Gövdeli",
                 "Kremamsı",
                 "İpeksi",
-                "Şurupsi",
+                "Şurupsu",
                 "Canlı Asidite",
                 "Temiz Bitiş",
                 "Uzun Bitiş",

@@ -340,7 +340,7 @@ object DialInEngine {
                 TastingNote.SILKY in added ->
                     "Doku daha ipeksi oldu"
                 TastingNote.SYRUPY in added ->
-                    "Şurupsi yoğunluk arttı"
+                    "Şurupsu yoğunluk arttı"
                 TastingNote.BRIGHT in added ->
                     "Canlı asidite öne çıktı"
                 TastingNote.LINGERING in added ->
