@@ -54,6 +54,22 @@
       },
       "required": ["uid", "displayName", "joinedAt"]
     },
+    "Grinder": {
+      "title": "Grinder",
+      "description": "Shared household coffee grinder linked by one or more brew stations.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Grinder name" },
+        "grindUnit": { "type": "string", "enum": ["click", "step", "number", "micron"], "description": "Grind unit" },
+        "cleanCount": { "type": "integer", "description": "Brews since last grinder cleaning" },
+        "cleanThreshold": { "type": "integer", "description": "Threshold before warning" },
+        "calibrationNote": { "type": "string", "description": "Optional AI grinder calibration note" },
+        "lastCleanedAt": { "type": "string", "format": "date-time", "description": "Optional last cleaning server timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "grindUnit", "cleanCount", "cleanThreshold", "createdAt", "updatedAt"]
+    },
     "BrewStation": {
       "title": "BrewStation",
       "description": "User-defined dynamic coffee equipment setup with maintenance tracking.",
@@ -62,6 +78,7 @@
         "name": { "type": "string", "description": "Station name" },
         "method": { "type": "string", "enum": ["ESPRESSO", "FILTER"], "description": "Brew method" },
         "machineName": { "type": "string", "description": "User-entered machine or brewer name" },
+        "grinderId": { "type": "string", "description": "Optional linked shared grinder document ID" },
         "grinderName": { "type": "string", "description": "User-entered grinder name" },
         "grindUnit": { "type": "string", "enum": ["click", "step", "number", "micron"], "description": "Grind unit" },
         "shotCount": { "type": "integer", "description": "Shots/brews since last cleaning" },
@@ -105,6 +122,7 @@
         "brewerName": { "type": "string", "description": "Author display name" },
         "beanId": { "type": "string", "description": "Bean document ID" },
         "stationId": { "type": "string", "description": "Station document ID" },
+        "grinderId": { "type": "string", "description": "Optional shared grinder document ID" },
         "isPinnedSweetSpot": { "type": "boolean", "description": "Pinned sweet spot flag" },
         "isShared": { "type": "boolean", "description": "Whether this brew is publicly shared via link" },
         "shareId": { "type": "string", "description": "Shared brew link document ID" },
@@ -211,6 +229,7 @@
     "/sharedBrews/{shareId}": { "schema": { "$ref": "#/entities/SharedBrew" }, "description": "Unlisted shared brew recipe snapshots" },
     "/households/{householdId}": { "schema": { "$ref": "#/entities/Household" }, "description": "Shared household" },
     "/households/{householdId}/members/{uid}": { "schema": { "$ref": "#/entities/HouseholdMember" }, "description": "Household public members" },
+    "/households/{householdId}/grinders/{grinderId}": { "schema": { "$ref": "#/entities/Grinder" }, "description": "Shared household grinders" },
     "/households/{householdId}/stations/{stationId}": { "schema": { "$ref": "#/entities/BrewStation" }, "description": "Dynamic brew stations" },
     "/households/{householdId}/beans/{beanId}": { "schema": { "$ref": "#/entities/Bean" }, "description": "Shared coffee beans" },
     "/households/{householdId}/brewLogs/{logId}": { "schema": { "$ref": "#/entities/BrewLog" }, "description": "Brew logs" },

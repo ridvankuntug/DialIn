@@ -215,11 +215,29 @@ data class HouseholdMember(
 
 @Keep
 @IgnoreExtraProperties
+data class Grinder(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val grindUnit: String = GrindUnit.CLICK.wireValue,
+    val cleanCount: Int = 0,
+    val cleanThreshold: Int = 100,
+    val calibrationNote: String = "",
+    @ServerTimestamp val lastCleanedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun grindUnitEnum(): GrindUnit = GrindUnit.fromWire(grindUnit)
+    fun needsClean(): Boolean = cleanThreshold > 0 && cleanCount >= cleanThreshold
+}
+
+@Keep
+@IgnoreExtraProperties
 data class BrewStation(
     @DocumentId val id: String = "",
     val name: String = "",
     val method: String = BrewMethod.ESPRESSO.wireValue,
     val machineName: String = "",
+    val grinderId: String = "",
     val grinderName: String = "",
     val grindUnit: String = GrindUnit.CLICK.wireValue,
     val shotCount: Int = 0,
@@ -244,6 +262,18 @@ data class BrewStation(
     fun needsDescaling(): Boolean = descalingThreshold > 0 && descalingCount >= descalingThreshold
     fun needsGrinderClean(): Boolean = grinderCleanThreshold > 0 && grinderCleanCount >= grinderCleanThreshold
     fun needsMaintenance(): Boolean = needsGroupClean() || needsDescaling() || needsGrinderClean()
+    fun resolvedWith(grinder: Grinder?): BrewStation {
+        if (grinder == null) return this
+        return copy(
+            grinderId = grinder.id,
+            grinderName = grinder.name.ifBlank { grinderName },
+            grindUnit = grinder.grindUnit.ifBlank { grindUnit },
+            grinderCleanCount = grinder.cleanCount,
+            grinderCleanThreshold = grinder.cleanThreshold,
+            grinderCalibrationNote = grinder.calibrationNote,
+            lastGrinderCleanedAt = grinder.lastCleanedAt
+        )
+    }
 }
 
 @Keep
@@ -292,6 +322,7 @@ data class BrewLog(
     val brewerName: String = "",
     val beanId: String = "",
     val stationId: String = "",
+    val grinderId: String = "",
     @get:PropertyName("isPinnedSweetSpot")
     @PropertyName("isPinnedSweetSpot")
     val isPinnedSweetSpot: Boolean = false,

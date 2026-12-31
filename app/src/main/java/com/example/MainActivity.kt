@@ -281,6 +281,7 @@ private fun AuthenticatedApp(
     val householdState by vm.householdState.collectAsStateWithLifecycle()
     val optimisticHousehold by vm.optimisticHousehold.collectAsStateWithLifecycle()
     val members by vm.membersState.collectAsStateWithLifecycle()
+    val grindersState by vm.grindersState.collectAsStateWithLifecycle()
     val stationsState by vm.stationsState.collectAsStateWithLifecycle()
     val beansState by vm.beansState.collectAsStateWithLifecycle()
     val logsState by vm.brewLogsState.collectAsStateWithLifecycle()
@@ -477,7 +478,12 @@ private fun AuthenticatedApp(
                 )
             }
             else -> {
-                val stations = (stationsState as? UiState.Success)?.data.orEmpty()
+                val rawStations = (stationsState as? UiState.Success)?.data.orEmpty()
+                val grinders = (grindersState as? UiState.Success)?.data.orEmpty()
+                val grindersById = remember(grinders) { grinders.associateBy { it.id } }
+                val stations = remember(rawStations, grindersById) {
+                    rawStations.map { st -> st.resolvedWith(grindersById[st.grinderId]) }
+                }
                 val beans = (beansState as? UiState.Success)?.data.orEmpty()
                 val brewLogs = (logsState as? UiState.Success)?.data.orEmpty()
                 val activeStation = stations.firstOrNull { it.id == activeStationId } ?: stations.firstOrNull()
@@ -777,6 +783,7 @@ private fun AuthenticatedApp(
                                         is UiState.Error -> ErrorRetryCenter(onRetry = { vm.refreshHouseholdStreams() })
                                         is UiState.Success -> StationsScreen(
                                             stations = stations,
+                                            grinders = grinders,
                                             beans = beans,
                                             brewLogs = brewLogs,
                                             activeStationId = activeStation?.id,
@@ -786,13 +793,14 @@ private fun AuthenticatedApp(
                                             onDeleteStation = { stationId ->
                                                 vm.deleteStation(context, stationId)
                                             },
-                                            onSaveStation = { existingId, name, method, machine, grinder, unit, threshold, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
+                                            onSaveStation = { existingId, name, method, machine, selectedGrinderId, grinder, unit, threshold, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
                                                 vm.saveStation(
                                                     context = context,
                                                     existingId = existingId,
                                                     name = name,
                                                     method = method,
                                                     machineName = machine,
+                                                    selectedGrinderId = selectedGrinderId,
                                                     grinderName = grinder,
                                                     grindUnit = unit,
                                                     maintenanceThreshold = threshold,
@@ -802,6 +810,22 @@ private fun AuthenticatedApp(
                                                     photoData = photoData,
                                                     grinderCalibrationNote = calibrationNote
                                                 )
+                                            },
+                                            onSaveGrinder = { existingId, name, unit, cleanThreshold, calibrationNote ->
+                                                vm.saveGrinder(
+                                                    context = context,
+                                                    existingId = existingId,
+                                                    name = name,
+                                                    grindUnit = unit,
+                                                    cleanThreshold = cleanThreshold,
+                                                    calibrationNote = calibrationNote
+                                                )
+                                            },
+                                            onResetGrinderClean = { grinderId ->
+                                                vm.resetGrinderClean(context, grinderId)
+                                            },
+                                            onDeleteGrinder = { grinderId ->
+                                                vm.deleteGrinder(context, grinderId)
                                             },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
@@ -1149,7 +1173,7 @@ private fun DialInTopBar(
                                                 st.needsMaintenance() -> stringResource(R.string.stations_maintenance_due)
                                                 else -> stringResource(R.string.stations_maintenance_tracking_off)
                                             }
-                                            val lastLog = DialInEngine.latestLogForStation(st.id, brewLogs)
+                                            val lastLog = DialInEngine.latestLogForStationOrGrinder(st, stations, brewLogs)
                                             val grindPart = lastLog?.let {
                                                 stringResource(
                                                     R.string.stations_dropdown_grind_fmt,

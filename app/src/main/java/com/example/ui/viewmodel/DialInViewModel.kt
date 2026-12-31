@@ -21,6 +21,7 @@ import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
+import com.example.data.model.Grinder
 import com.example.data.model.Household
 import com.example.data.model.HouseholdDevice
 import com.example.data.model.HouseholdMember
@@ -256,6 +257,13 @@ class DialInViewModel(
                 }
         }
         .stateIn(viewModelScope, streamKeepAlive, emptyList())
+
+    val grindersState: StateFlow<UiState<List<Grinder>>> = observeHouseholdScoped(
+        emptyValue = emptyList(),
+        errorMessage = "Öğütücüler yüklenemedi."
+    ) { hid ->
+        repository.observeGrinders(hid)
+    }
 
     val stationsState: StateFlow<UiState<List<BrewStation>>> = observeHouseholdScoped(
         emptyValue = emptyList(),
@@ -720,12 +728,111 @@ class DialInViewModel(
         }
     }
 
+    fun saveGrinder(
+        context: Context,
+        existingId: String? = null,
+        name: String,
+        grindUnit: GrindUnit,
+        cleanThreshold: Int = 100,
+        calibrationNote: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        if (name.isBlank()) {
+            emitMessage(context.getString(R.string.grinders_validation_error))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.SAVING_STATION
+            val res = repository.saveGrinder(
+                householdId = hid,
+                existingId = existingId,
+                name = name,
+                grindUnit = grindUnit,
+                cleanThreshold = cleanThreshold,
+                calibrationNote = calibrationNote
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.grinders_saved_success))
+                onSuccess()
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun resetGrinderClean(context: Context, grinderId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        val grinder = (grindersState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == grinderId }
+        val previousCount = grinder?.cleanCount ?: 0
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.RESETTING_MAINTENANCE
+            val res = repository.resetGrinderMaintenance(hid, grinderId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                if (previousCount > 0) {
+                    _undoSnackbarEvents.tryEmit(
+                        SnackbarNotice(
+                            message = context.getString(R.string.stations_grinder_reset_success),
+                            actionLabel = context.getString(R.string.action_undo),
+                            onAction = {
+                                viewModelScope.launch {
+                                    repository.restoreGrinderMaintenanceCount(hid, grinderId, previousCount)
+                                        .onSuccess { emitMessage(context.getString(R.string.undo_restored_msg)) }
+                                        .onFailure { emitMessage(context.getString(R.string.error_generic)) }
+                                }
+                            }
+                        )
+                    )
+                } else {
+                    emitMessage(context.getString(R.string.stations_grinder_reset_success))
+                }
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun deleteGrinder(context: Context, grinderId: String) {
+        val hid = effectiveHouseholdId.value ?: return
+        val stations = (stationsState.value as? UiState.Success)?.data.orEmpty()
+        val linkedStations = stations.filter { it.grinderId == grinderId }
+        if (linkedStations.isNotEmpty()) {
+            emitMessage(
+                context.getString(
+                    R.string.grinders_delete_blocked_linked,
+                    linkedStations.joinToString(", ") { it.name }
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.DELETING_STATION
+            val res = repository.deleteGrinder(hid, grinderId)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.grinders_deleted_success))
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
     fun saveStation(
         context: Context,
         existingId: String? = null,
         name: String,
         method: BrewMethod,
         machineName: String,
+        selectedGrinderId: String? = null,
         grinderName: String,
         grindUnit: GrindUnit,
         maintenanceThreshold: Int,
@@ -738,7 +845,8 @@ class DialInViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val hid = effectiveHouseholdId.value ?: return
-        if (name.isBlank() || machineName.isBlank() || grinderName.isBlank()) {
+        val hasSelectedGrinder = !selectedGrinderId.isNullOrBlank()
+        if (name.isBlank() || machineName.isBlank() || (!hasSelectedGrinder && grinderName.isBlank())) {
             emitMessage(context.getString(R.string.stations_validation_error))
             return
         }
@@ -754,6 +862,7 @@ class DialInViewModel(
                 name = name,
                 method = method,
                 machineName = machineName,
+                selectedGrinderId = selectedGrinderId,
                 grinderName = grinderName,
                 grindUnit = grindUnit,
                 maintenanceThreshold = maintenanceThreshold,
@@ -820,6 +929,14 @@ class DialInViewModel(
         val hid = effectiveHouseholdId.value ?: return
         val station = (stationsState.value as? UiState.Success)?.data
             ?.firstOrNull { it.id == stationId }
+        if (type == MaintenanceType.GRINDER && station != null && station.grinderId.isNotBlank()) {
+            val grinderExists = (grindersState.value as? UiState.Success)?.data
+                ?.any { it.id == station.grinderId } == true
+            if (grinderExists) {
+                resetGrinderClean(context, station.grinderId)
+                return
+            }
+        }
         val previousCount = when (type) {
             MaintenanceType.GROUP -> station?.shotCount ?: 0
             MaintenanceType.DESCALING -> station?.descalingCount ?: 0
@@ -1035,7 +1152,8 @@ class DialInViewModel(
                 rating = rating,
                 notes = notes,
                 recommendationKey = recommendation.key,
-                recommendation = recommendation.message
+                recommendation = recommendation.message,
+                grinderId = station.grinderId.takeIf { it.isNotBlank() }
             )
             _isBusy.value = false
             _busyAction.value = BusyAction.NONE
@@ -1388,7 +1506,8 @@ class DialInViewModel(
                                     recommendationKey = log.recommendationKey,
                                     recommendation = log.recommendation,
                                     isPinnedSweetSpot = log.isPinnedSweetSpot,
-                                    adjustInventoryAndCounters = restoreStock
+                                    adjustInventoryAndCounters = restoreStock,
+                                    grinderId = log.grinderId.takeIf { it.isNotBlank() }
                                 ).onSuccess {
                                     emitMessage(context.getString(R.string.undo_restored_msg))
                                 }.onFailure {

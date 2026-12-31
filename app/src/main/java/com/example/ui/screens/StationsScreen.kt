@@ -46,6 +46,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +85,7 @@ import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
+import com.example.data.model.Grinder
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.PhotoAttachmentRow
 import com.example.ui.components.SmartPhotoThumbnail
@@ -107,6 +113,7 @@ import kotlin.math.sin
 @Composable
 fun StationsScreen(
     stations: List<BrewStation>,
+    grinders: List<Grinder> = emptyList(),
     beans: List<Bean>,
     brewLogs: List<BrewLog> = emptyList(),
     activeStationId: String?,
@@ -117,6 +124,7 @@ fun StationsScreen(
         name: String,
         method: BrewMethod,
         machineName: String,
+        selectedGrinderId: String?,
         grinderName: String,
         grindUnit: GrindUnit,
         threshold: Int,
@@ -126,16 +134,35 @@ fun StationsScreen(
         photoData: String,
         grinderCalibrationNote: String
     ) -> Unit,
+    onSaveGrinder: (
+        existingId: String?,
+        name: String,
+        grindUnit: GrindUnit,
+        cleanThreshold: Int,
+        calibrationNote: String
+    ) -> Unit = { _, _, _, _, _ -> },
+    onResetGrinderClean: (String) -> Unit = {},
+    onDeleteGrinder: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var editingStationId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingStationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCreateGrinder by rememberSaveable { mutableStateOf(false) }
+    var editingGrinderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingGrinderId by rememberSaveable { mutableStateOf<String?>(null) }
+
     val editingStation = remember(editingStationId, stations) {
         editingStationId?.let { id -> stations.firstOrNull { it.id == id } }
     }
     val deletingStation = remember(deletingStationId, stations) {
         deletingStationId?.let { id -> stations.firstOrNull { it.id == id } }
+    }
+    val editingGrinder = remember(editingGrinderId, grinders) {
+        editingGrinderId?.let { id -> grinders.firstOrNull { it.id == id } }
+    }
+    val deletingGrinder = remember(deletingGrinderId, grinders) {
+        deletingGrinderId?.let { id -> grinders.firstOrNull { it.id == id } }
     }
     val displayedStation = remember(stations, activeStationId) {
         stations.firstOrNull { it.id == activeStationId } ?: stations.firstOrNull()
@@ -189,17 +216,28 @@ fun StationsScreen(
                     it.stationId == displayedStation.id ||
                         (it.stationId.isNullOrBlank() && it.methodEnum() == displayedStation.methodEnum())
                 }
-                val lastLog = remember(displayedStation.id, brewLogs) {
-                    DialInEngine.latestLogForStation(displayedStation.id, brewLogs)
+                val lastLog = remember(displayedStation, stations, brewLogs) {
+                    DialInEngine.latestLogForStationOrGrinder(displayedStation, stations, brewLogs)
                 }
                 val lastBeanName = remember(lastLog?.beanId, beans) {
                     lastLog?.let { log -> beans.firstOrNull { it.id == log.beanId }?.name }
                 }
+                val lastSourceStationName = remember(lastLog?.stationId, displayedStation.id, stations) {
+                    lastLog?.takeIf { it.stationId != displayedStation.id }?.let { log ->
+                        stations.firstOrNull { it.id == log.stationId }?.name
+                    }
+                }
+                val sharedGrinderStationsCount = remember(displayedStation.grinderId, stations) {
+                    if (displayedStation.grinderId.isBlank()) 0
+                    else stations.count { it.grinderId == displayedStation.grinderId }
+                }
                 StationCard(
                     station = displayedStation,
                     linkedBeanCount = linkedCount,
+                    sharedGrinderStationsCount = sharedGrinderStationsCount,
                     lastLog = lastLog,
                     lastBeanName = lastBeanName,
+                    lastSourceStationName = lastSourceStationName,
                     onResetMaintenance = { type -> onResetMaintenance(displayedStation.id, type) },
                     onEdit = { editingStationId = displayedStation.id },
                     onDelete = { deletingStationId = displayedStation.id }
@@ -216,22 +254,83 @@ fun StationsScreen(
                 }
             }
         }
+
+        // Shared Household Grinders section (cleanly below the active Station card)
+        if (grinders.isNotEmpty() || displayedStation != null) {
+            item(key = "grinders_header") {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.grinders_section_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    OutlinedButton(
+                        onClick = { showCreateGrinder = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, EspressoBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_grinder_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = CopperLight)
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.grinders_add), color = CopperLight)
+                    }
+                }
+            }
+
+            if (grinders.isEmpty()) {
+                item(key = "grinders_empty_hint") {
+                    Text(
+                        text = stringResource(R.string.grinders_empty_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            } else {
+                items(grinders, key = { "grinder_${it.id}" }) { grinder ->
+                    val linkedStations = remember(grinder.id, stations) {
+                        stations.filter { it.grinderId == grinder.id }
+                    }
+                    val grinderLastLog = remember(grinder.id, stations, brewLogs) {
+                        DialInEngine.latestLogForGrinder(grinder.id, stations, brewLogs)
+                    }
+                    GrinderCard(
+                        grinder = grinder,
+                        linkedStations = linkedStations,
+                        lastLog = grinderLastLog,
+                        onResetClean = { onResetGrinderClean(grinder.id) },
+                        onEdit = { editingGrinderId = grinder.id },
+                        onDelete = { deletingGrinderId = grinder.id }
+                    )
+                }
+            }
+        }
     }
 
     if (showCreate || editingStation != null) {
         StationFormDialog(
             existing = editingStation,
+            grinders = grinders,
+            stations = stations,
             onDismiss = {
                 showCreate = false
                 editingStationId = null
             },
             onError = onShowMessage,
-            onSave = { name, method, machine, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
+            onSave = { name, method, machine, selectedGrinderId, grinder, unit, groupThresh, descaleThresh, grinderThresh, photoId, photoData, calibrationNote ->
                 onSaveStation(
                     editingStation?.id,
                     name,
                     method,
                     machine,
+                    selectedGrinderId,
                     grinder,
                     unit,
                     groupThresh,
@@ -243,6 +342,27 @@ fun StationsScreen(
                 )
                 showCreate = false
                 editingStationId = null
+            }
+        )
+    }
+
+    if (showCreateGrinder || editingGrinder != null) {
+        GrinderFormDialog(
+            existing = editingGrinder,
+            onDismiss = {
+                showCreateGrinder = false
+                editingGrinderId = null
+            },
+            onSave = { name, unit, cleanThreshold, calibrationNote ->
+                onSaveGrinder(
+                    editingGrinder?.id,
+                    name,
+                    unit,
+                    cleanThreshold,
+                    calibrationNote
+                )
+                showCreateGrinder = false
+                editingGrinderId = null
             }
         )
     }
@@ -272,14 +392,65 @@ fun StationsScreen(
             }
         )
     }
+
+    deletingGrinder?.let { grinder ->
+        val linkedStations = remember(grinder.id, stations) {
+            stations.filter { it.grinderId == grinder.id }
+        }
+        val isBlocked = linkedStations.isNotEmpty()
+        AlertDialog(
+            onDismissRequest = { deletingGrinderId = null },
+            containerColor = EspressoSurface,
+            title = { Text(stringResource(R.string.grinders_delete_title)) },
+            text = {
+                Text(
+                    if (isBlocked) {
+                        stringResource(
+                            R.string.grinders_delete_blocked_linked,
+                            linkedStations.joinToString(", ") { it.name }
+                        )
+                    } else {
+                        stringResource(R.string.grinders_delete_message, grinder.name)
+                    }
+                )
+            },
+            confirmButton = {
+                if (isBlocked) {
+                    Button(onClick = { deletingGrinderId = null }) {
+                        Text(stringResource(R.string.action_close))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            onDeleteGrinder(grinder.id)
+                            deletingGrinderId = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TerracottaWarn),
+                        modifier = Modifier.testTag("confirm_delete_grinder_button")
+                    ) {
+                        Text(stringResource(R.string.action_delete))
+                    }
+                }
+            },
+            dismissButton = {
+                if (!isBlocked) {
+                    TextButton(onClick = { deletingGrinderId = null }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun StationCard(
     station: BrewStation,
     linkedBeanCount: Int,
+    sharedGrinderStationsCount: Int,
     lastLog: BrewLog?,
     lastBeanName: String?,
+    lastSourceStationName: String?,
     onResetMaintenance: (MaintenanceType) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -348,7 +519,9 @@ private fun StationCard(
             LastGrinderSettingPanel(
                 station = station,
                 lastLog = lastLog,
-                lastBeanName = lastBeanName
+                lastBeanName = lastBeanName,
+                lastSourceStationName = lastSourceStationName,
+                isSharedGrinder = sharedGrinderStationsCount > 1
             )
 
             // 3 Multi-Maintenance Progress Bars
@@ -368,8 +541,17 @@ private fun StationCard(
                 onReset = { onResetMaintenance(MaintenanceType.DESCALING) },
                 resetTag = "reset_descale_${station.id}"
             )
+            val grinderCleanLabel = if (sharedGrinderStationsCount > 1) {
+                stringResource(
+                    R.string.stations_grinder_shared_label_fmt,
+                    stringResource(R.string.stations_grinder_clean_label),
+                    sharedGrinderStationsCount
+                )
+            } else {
+                stringResource(R.string.stations_grinder_clean_label)
+            }
             MaintenanceProgressRow(
-                label = stringResource(R.string.stations_grinder_clean_label),
+                label = grinderCleanLabel,
                 count = station.grinderCleanCount,
                 threshold = station.grinderCleanThreshold,
                 lastResetMs = station.lastGrinderCleanedAt?.toDate()?.time,
@@ -414,7 +596,9 @@ private fun StationCard(
 private fun LastGrinderSettingPanel(
     station: BrewStation,
     lastLog: BrewLog?,
-    lastBeanName: String?
+    lastBeanName: String?,
+    lastSourceStationName: String? = null,
+    isSharedGrinder: Boolean = false
 ) {
     val unit = station.grindUnitEnum()
     val unitLabel = stringResource(unit.labelRes)
@@ -485,6 +669,13 @@ private fun LastGrinderSettingPanel(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isSharedGrinder) {
+                            StatusPill(
+                                text = stringResource(R.string.grinders_shared_badge),
+                                containerColor = EspressoElevated,
+                                contentColor = CopperLight
+                            )
+                        }
                         if (lastLog?.isPinnedSweetSpot == true) {
                             StatusPill(
                                 text = stringResource(R.string.stations_last_grind_sweet_spot),
@@ -525,11 +716,15 @@ private fun LastGrinderSettingPanel(
                             )
                         }
 
-                        val metaText = remember(lastBeanName, lastLog.brewerName, lastLog.createdAt) {
+                        val sourceStationLabel = lastSourceStationName?.trim()?.takeIf { it.isNotEmpty() }
+                            ?.let { stringResource(R.string.stations_last_grind_from_fmt, it) }
+                            .orEmpty()
+                        val metaText = remember(sourceStationLabel, lastBeanName, lastLog.brewerName, lastLog.createdAt) {
                             val timeText = lastLog.createdAt?.toDate()?.time?.let {
                                 DialInEngine.formatTimestamp(it)
                             }.orEmpty()
                             listOf(
+                                sourceStationLabel,
                                 lastBeanName.orEmpty().trim(),
                                 lastLog.brewerName.trim(),
                                 timeText
@@ -865,9 +1060,11 @@ private fun MaintenanceProgressRow(
 @Composable
 private fun StationFormDialog(
     existing: BrewStation?,
+    grinders: List<Grinder>,
+    stations: List<BrewStation>,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
-    onSave: (String, BrewMethod, String, String, GrindUnit, Int, Int, Int, String, String, String) -> Unit
+    onSave: (String, BrewMethod, String, String?, String, GrindUnit, Int, Int, Int, String, String, String) -> Unit
 ) {
     val formKey = existing?.id ?: "new_station"
     var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
@@ -876,6 +1073,22 @@ private fun StationFormDialog(
     }
     val method = BrewMethod.entries.firstOrNull { it.name == methodName } ?: BrewMethod.ESPRESSO
     var machineName by rememberSaveable(formKey) { mutableStateOf(existing?.machineName.orEmpty()) }
+
+    val existingLinkedGrinder = remember(existing?.grinderId, grinders) {
+        existing?.grinderId?.takeIf { it.isNotBlank() }?.let { gid -> grinders.firstOrNull { it.id == gid } }
+    }
+    var useExistingGrinder by rememberSaveable(formKey) {
+        mutableStateOf(
+            if (grinders.isEmpty()) false
+            else if (existing == null) true
+            else existingLinkedGrinder != null
+        )
+    }
+    var selectedGrinderId by rememberSaveable(formKey) {
+        mutableStateOf(existingLinkedGrinder?.id ?: grinders.firstOrNull()?.id.orEmpty())
+    }
+    var grinderMenuExpanded by remember { mutableStateOf(false) }
+
     var grinderName by rememberSaveable(formKey) { mutableStateOf(existing?.grinderName.orEmpty()) }
     var grindUnitName by rememberSaveable(formKey) {
         mutableStateOf((existing?.grindUnitEnum() ?: GrindUnit.CLICK).name)
@@ -895,6 +1108,13 @@ private fun StationFormDialog(
     var photoId by rememberSaveable(formKey) { mutableStateOf(existing?.photoId.orEmpty()) }
     var photoData by rememberSaveable(formKey) { mutableStateOf(existing?.photoData.orEmpty()) }
     var calibrationNote by rememberSaveable(formKey) { mutableStateOf(existing?.grinderCalibrationNote.orEmpty()) }
+
+    val activePickedGrinder = remember(useExistingGrinder, selectedGrinderId, grinders) {
+        if (useExistingGrinder) grinders.firstOrNull { it.id == selectedGrinderId } ?: grinders.firstOrNull()
+        else null
+    }
+    val canSave = name.isNotBlank() && machineName.isNotBlank() &&
+        if (activePickedGrinder != null) true else grinderName.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -960,32 +1180,152 @@ private fun StationFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = grinderName,
-                    onValueChange = { grinderName = it.take(80) },
-                    label = { Text(stringResource(R.string.stations_form_grinder)) },
-                    placeholder = { Text(stringResource(R.string.stations_form_grinder_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = stringResource(R.string.stations_form_unit),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GrindUnit.entries.forEach { u ->
+
+                // Smart inline shared grinder picker
+                if (grinders.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = grindUnit == u,
-                            onClick = { grindUnitName = u.name },
-                            label = { Text(stringResource(u.labelRes), maxLines = 1) },
+                            selected = useExistingGrinder,
+                            onClick = {
+                                useExistingGrinder = true
+                                if (selectedGrinderId.isBlank()) {
+                                    selectedGrinderId = grinders.firstOrNull()?.id.orEmpty()
+                                }
+                            },
+                            label = { Text(stringResource(R.string.stations_form_grinder_mode_existing), maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CopperContainer,
                                 selectedLabelColor = CopperLight
-                            )
+                            ),
+                            modifier = Modifier.testTag("station_grinder_mode_existing")
+                        )
+                        FilterChip(
+                            selected = !useExistingGrinder,
+                            onClick = { useExistingGrinder = false },
+                            label = { Text(stringResource(R.string.stations_form_grinder_mode_new), maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CopperContainer,
+                                selectedLabelColor = CopperLight
+                            ),
+                            modifier = Modifier.testTag("station_grinder_mode_new")
                         )
                     }
                 }
+
+                if (activePickedGrinder != null) {
+                    val linkedCount = stations.count { it.grinderId == activePickedGrinder.id }
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EspressoElevated,
+                            border = BorderStroke(1.dp, CopperPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { grinderMenuExpanded = true }
+                                .testTag("station_grinder_picker_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.stations_form_select_grinder),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CopperLight
+                                    )
+                                    Text(
+                                        text = "${activePickedGrinder.name} · ${stringResource(activePickedGrinder.grindUnitEnum().labelRes)}" +
+                                            if (linkedCount > 0) " · ${stringResource(R.string.grinders_linked_stations_fmt, linkedCount)}" else "",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = CremaText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = CopperLight
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = grinderMenuExpanded,
+                            onDismissRequest = { grinderMenuExpanded = false },
+                            containerColor = EspressoSurface
+                        ) {
+                            grinders.forEach { g ->
+                                val gCount = stations.count { it.grinderId == g.id }
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = g.name,
+                                                color = if (g.id == activePickedGrinder.id) CopperLight else CremaText,
+                                                fontWeight = if (g.id == activePickedGrinder.id) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                            Text(
+                                                text = listOfNotNull(
+                                                    stringResource(g.grindUnitEnum().labelRes),
+                                                    if (gCount > 0) stringResource(R.string.grinders_linked_stations_fmt, gCount)
+                                                    else stringResource(R.string.grinders_unlinked)
+                                                ).joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = FoamSecondary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedGrinderId = g.id
+                                        grinderMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(
+                            if (existing != null) R.string.stations_form_grinder_edit_hint
+                            else R.string.stations_form_grinder_shared_hint
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = grinderName,
+                        onValueChange = { grinderName = it.take(80) },
+                        label = { Text(stringResource(R.string.stations_form_grinder)) },
+                        placeholder = { Text(stringResource(R.string.stations_form_grinder_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = stringResource(R.string.stations_form_unit),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GrindUnit.entries.forEach { u ->
+                            FilterChip(
+                                selected = grindUnit == u,
+                                onClick = { grindUnitName = u.name },
+                                label = { Text(stringResource(u.labelRes), maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CopperContainer,
+                                    selectedLabelColor = CopperLight
+                                )
+                            )
+                        }
+                    }
+                }
+
                 PhotoAttachmentRow(
                     label = stringResource(R.string.photo_station_label),
                     photoId = photoId,
@@ -1008,7 +1348,29 @@ private fun StationFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (activePickedGrinder == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = descaleText,
+                            onValueChange = {
+                                descaleEdited = true
+                                descaleText = it.filter(Char::isDigit).take(4)
+                            },
+                            label = { Text(stringResource(R.string.stations_form_descaling_threshold)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = grinderCleanText,
+                            onValueChange = { grinderCleanText = it.filter(Char::isDigit).take(4) },
+                            label = { Text(stringResource(R.string.stations_form_grinder_threshold)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
                     OutlinedTextField(
                         value = descaleText,
                         onValueChange = {
@@ -1018,15 +1380,7 @@ private fun StationFormDialog(
                         label = { Text(stringResource(R.string.stations_form_descaling_threshold)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = grinderCleanText,
-                        onValueChange = { grinderCleanText = it.filter(Char::isDigit).take(4) },
-                        label = { Text(stringResource(R.string.stations_form_grinder_threshold)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Text(
@@ -1034,24 +1388,26 @@ private fun StationFormDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = calibrationNote,
-                    onValueChange = { calibrationNote = it.take(1200) },
-                    label = { Text(stringResource(R.string.stations_form_calibration_label)) },
-                    placeholder = { Text(stringResource(R.string.stations_form_calibration_hint)) },
-                    supportingText = {
-                        Text(
-                            text = "${calibrationNote.length} / 1200",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("station_calibration_note_input")
-                )
+                if (activePickedGrinder == null) {
+                    OutlinedTextField(
+                        value = calibrationNote,
+                        onValueChange = { calibrationNote = it.take(1200) },
+                        label = { Text(stringResource(R.string.stations_form_calibration_label)) },
+                        placeholder = { Text(stringResource(R.string.stations_form_calibration_hint)) },
+                        supportingText = {
+                            Text(
+                                text = "${calibrationNote.length} / 1200",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("station_calibration_note_input")
+                    )
+                }
             }
         },
         confirmButton = {
@@ -1063,17 +1419,19 @@ private fun StationFormDialog(
                         name,
                         method,
                         machineName,
-                        grinderName,
-                        grindUnit,
+                        activePickedGrinder?.id,
+                        activePickedGrinder?.name ?: grinderName,
+                        activePickedGrinder?.grindUnitEnum() ?: grindUnit,
                         thresholdText.toIntOrNull()?.coerceIn(0, 1000) ?: defaultGroup,
                         descaleText.toIntOrNull()?.coerceIn(0, 2000) ?: defaultDescale,
-                        grinderCleanText.toIntOrNull()?.coerceIn(0, 2000) ?: 100,
+                        activePickedGrinder?.cleanThreshold
+                            ?: (grinderCleanText.toIntOrNull()?.coerceIn(0, 2000) ?: 100),
                         photoId,
                         photoData,
-                        calibrationNote.trim()
+                        activePickedGrinder?.calibrationNote ?: calibrationNote.trim()
                     )
                 },
-                enabled = name.isNotBlank() && machineName.isNotBlank() && grinderName.isNotBlank()
+                enabled = canSave
             ) {
                 Text(stringResource(R.string.action_save))
             }

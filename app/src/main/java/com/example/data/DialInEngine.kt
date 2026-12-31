@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
+import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
 import com.example.data.model.TastingNote
 import java.text.SimpleDateFormat
@@ -276,6 +277,44 @@ object DialInEngine {
         return logs
             .filter { it.stationId == stationId }
             .maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MIN_VALUE }
+    }
+
+    /**
+     * Returns the most recent brew log made using the given shared grinder.
+     * Matches either explicit log.grinderId or legacy logs whose station links to grinderId.
+     */
+    fun latestLogForGrinder(
+        grinderId: String,
+        stations: List<BrewStation>,
+        logs: List<BrewLog>
+    ): BrewLog? {
+        if (grinderId.isBlank()) return null
+        val linkedStationIds = stations.asSequence()
+            .filter { it.grinderId == grinderId }
+            .map { it.id }
+            .toSet()
+        return logs
+            .filter { log ->
+                log.grinderId == grinderId ||
+                    (log.grinderId.isBlank() && log.stationId in linkedStationIds)
+            }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MIN_VALUE }
+    }
+
+    /**
+     * Resolves the most recent brew log reflecting where the grinder dial currently sits:
+     * uses shared grinder history when linked, falling back to station-only logs for legacy stations.
+     */
+    fun latestLogForStationOrGrinder(
+        station: BrewStation,
+        stations: List<BrewStation>,
+        logs: List<BrewLog>
+    ): BrewLog? {
+        if (station.grinderId.isNotBlank()) {
+            val grinderLog = latestLogForGrinder(station.grinderId, stations, logs)
+            if (grinderLog != null) return grinderLog
+        }
+        return latestLogForStation(station.id, logs)
     }
 
     /**

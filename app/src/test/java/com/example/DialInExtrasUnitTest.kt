@@ -261,5 +261,51 @@ class DialInExtrasUnitTest {
         assertEquals(0f, com.example.data.DialInEngine.grinderDialFraction(0.0, com.example.data.model.GrindUnit.CLICK), 0.001f)
         assertEquals(1f, com.example.data.DialInEngine.grinderDialFraction(5000.0, com.example.data.model.GrindUnit.MICRON), 0.001f)
     }
+
+    @Test
+    fun latestLogForGrinder_andResolvedWith_syncAcrossStationsAndSupportLegacyLogs() {
+        val now = 1_750_000_000_000L
+        val sharedGrinder = com.example.data.model.Grinder(
+            id = "gr_c40",
+            name = "Comandante C40",
+            grindUnit = "click",
+            cleanCount = 42,
+            cleanThreshold = 100,
+            calibrationNote = "Red Clix off"
+        )
+        val v60Raw = BrewStation(id = "st_v60", name = "V60", method = "FILTER", grinderId = "gr_c40", grinderName = "Old Name", grinderCleanCount = 3)
+        val chemexRaw = BrewStation(id = "st_chemex", name = "Chemex", method = "FILTER", grinderId = "gr_c40", grinderName = "Old Name", grinderCleanCount = 5)
+        val legacyUnlinked = BrewStation(id = "st_esp", name = "Espresso", method = "ESPRESSO", grinderId = "", grinderName = "Niche", grindUnit = "number")
+
+        val v60 = v60Raw.resolvedWith(sharedGrinder)
+        val chemex = chemexRaw.resolvedWith(sharedGrinder)
+        assertEquals("Comandante C40", v60.grinderName)
+        assertEquals(42, v60.grinderCleanCount)
+        assertEquals(42, chemex.grinderCleanCount)
+        assertEquals("Red Clix off", chemex.grinderCalibrationNote)
+        assertEquals("Niche", legacyUnlinked.resolvedWith(null).grinderName)
+
+        val stations = listOf(v60, chemex, legacyUnlinked)
+        val v60Old = BrewLog(id = "l_v60", stationId = "st_v60", grinderId = "gr_c40", grindSetting = 22.0, createdAt = Timestamp(Date(now - 20_000L)))
+        val chemexLegacyLog = BrewLog(id = "l_chemex_legacy", stationId = "st_chemex", grinderId = "", grindSetting = 28.0, createdAt = Timestamp(Date(now)))
+        val espLog = BrewLog(id = "l_esp", stationId = "st_esp", grinderId = "", grindSetting = 11.0, createdAt = Timestamp(Date(now + 10_000L)))
+        val allLogs = listOf(v60Old, chemexLegacyLog, espLog)
+
+        // Opening V60 reflects Chemex's newer brew (even when log.grinderId is blank legacy)
+        val onV60 = com.example.data.DialInEngine.latestLogForStationOrGrinder(v60, stations, allLogs)
+        assertEquals("l_chemex_legacy", onV60?.id)
+        assertEquals(28.0, onV60?.grindSetting ?: -1.0, 0.001)
+
+        // Unlinked legacy station ignores other stations' brews
+        val onEsp = com.example.data.DialInEngine.latestLogForStationOrGrinder(legacyUnlinked, stations, allLogs)
+        assertEquals("l_esp", onEsp?.id)
+        assertEquals(11.0, onEsp?.grindSetting ?: -1.0, 0.001)
+
+        // Grinder lookup matches strictly linked stations + explicit grinderId
+        val onGrinder = com.example.data.DialInEngine.latestLogForGrinder("gr_c40", stations, allLogs)
+        assertEquals("l_chemex_legacy", onGrinder?.id)
+        assertNull(com.example.data.DialInEngine.latestLogForGrinder("gr_unknown", stations, allLogs))
+    }
 }
+
 

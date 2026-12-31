@@ -11,6 +11,7 @@ import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
+import com.example.data.model.Grinder
 import com.example.data.model.Household
 import com.example.data.model.HouseholdDevice
 import com.example.data.model.HouseholdMember
@@ -569,6 +570,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
             require(household.ownerId == uid) { "Only owner can delete household" }
 
             val membersSnap = houseRef.collection("members").get().await()
+            val grindersSnap = houseRef.collection("grinders").get().await()
             val stationsSnap = houseRef.collection("stations").get().await()
             val beansSnap = houseRef.collection("beans").get().await()
             val logsSnap = houseRef.collection("brewLogs").get().await()
@@ -576,9 +578,10 @@ class DialInRepository(private val db: FirebaseFirestore) {
             val relaySnap = houseRef.collection("photoRelay").get().await()
             val requestsSnap = houseRef.collection("photoRequests").get().await()
 
-            // Delete auxiliary device/relay/request subcollections in chunked batches first
+            // Delete auxiliary grinder/device/relay/request subcollections in chunked batches first
             // so total writes always stay safely under Firestore's 500-op batch ceiling.
-            val auxRefs = devicesSnap.documents.map { it.reference } +
+            val auxRefs = grindersSnap.documents.map { it.reference } +
+                devicesSnap.documents.map { it.reference } +
                 relaySnap.documents.map { it.reference } +
                 requestsSnap.documents.map { it.reference }
             auxRefs.chunked(400).forEach { chunk ->
@@ -622,6 +625,161 @@ class DialInRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- Shared Grinders ---
+
+    fun observeGrinders(householdId: String): Flow<List<Grinder>> = flow {
+        val uid = requireUserId()
+        val path = "households/$householdId/grinders"
+        emitAll(
+            db.collection("households").document(householdId).collection("grinders")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Grinder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun saveGrinder(
+        householdId: String,
+        existingId: String? = null,
+        name: String,
+        grindUnit: GrindUnit,
+        cleanThreshold: Int = 100,
+        calibrationNote: String = ""
+    ): Result<String> {
+        var path = "households/$householdId/grinders"
+        return try {
+            requireUserId()
+            val houseRef = db.collection("households").document(householdId)
+            val col = houseRef.collection("grinders")
+            val cleanName = name.trim().take(80)
+            val safeThreshold = cleanThreshold.coerceIn(0, 2000)
+            val cleanCalibration = calibrationNote.trim().take(1200)
+            if (existingId.isNullOrBlank()) {
+                val ref = col.document()
+                path = ref.path
+                ref.set(
+                    mapOf(
+                        "name" to cleanName,
+                        "grindUnit" to grindUnit.wireValue,
+                        "cleanCount" to 0,
+                        "cleanThreshold" to safeThreshold,
+                        "calibrationNote" to cleanCalibration,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(ref.id)
+            } else {
+                val ref = col.document(existingId)
+                path = ref.path
+                val linkedStations = houseRef.collection("stations")
+                    .whereEqualTo("grinderId", existingId)
+                    .get()
+                    .await()
+                val batch = db.batch()
+                batch.update(
+                    ref,
+                    mapOf(
+                        "name" to cleanName,
+                        "grindUnit" to grindUnit.wireValue,
+                        "cleanThreshold" to safeThreshold,
+                        "calibrationNote" to cleanCalibration,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                linkedStations.documents.forEach { stationDoc ->
+                    batch.update(
+                        stationDoc.reference,
+                        mapOf(
+                            "grinderName" to cleanName,
+                            "grindUnit" to grindUnit.wireValue,
+                            "grinderCleanThreshold" to safeThreshold,
+                            "grinderCalibrationNote" to cleanCalibration,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+                Result.success(existingId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetGrinderMaintenance(
+        householdId: String,
+        grinderId: String
+    ): Result<Unit> {
+        val path = "households/$householdId/grinders/$grinderId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("grinders").document(grinderId)
+                .update(
+                    mapOf(
+                        "cleanCount" to 0,
+                        "lastCleanedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreGrinderMaintenanceCount(
+        householdId: String,
+        grinderId: String,
+        previousCount: Int
+    ): Result<Unit> {
+        val path = "households/$householdId/grinders/$grinderId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("grinders").document(grinderId)
+                .update(
+                    mapOf(
+                        "cleanCount" to previousCount.coerceIn(0, 100_000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGrinder(householdId: String, grinderId: String): Result<Unit> {
+        val path = "households/$householdId/grinders/$grinderId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("grinders").document(grinderId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- Stations ---
 
     fun observeStations(householdId: String): Flow<List<BrewStation>> = flow {
@@ -644,6 +802,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
         name: String,
         method: BrewMethod,
         machineName: String,
+        selectedGrinderId: String? = null,
         grinderName: String,
         grindUnit: GrindUnit,
         maintenanceThreshold: Int,
@@ -656,56 +815,118 @@ class DialInRepository(private val db: FirebaseFirestore) {
         var path = "households/$householdId/stations"
         return try {
             requireUserId()
-            val col = db.collection("households").document(householdId).collection("stations")
+            val houseRef = db.collection("households").document(householdId)
+            val col = houseRef.collection("stations")
+            val grindersCol = houseRef.collection("grinders")
             val threshold = maintenanceThreshold.coerceIn(0, 1000)
             val safeDescale = descalingThreshold.coerceIn(0, 2000)
-            val safeGrinder = grinderCleanThreshold.coerceIn(0, 2000)
-            val cleanCalibration = grinderCalibrationNote.trim().take(1200)
             val cleanPhotoId = photoId.trim().take(128)
             val safePhoto = photoData.take(200_000)
+            val cleanSelectedGrinderId = selectedGrinderId?.trim().orEmpty()
+
+            var resolvedGrinderId = cleanSelectedGrinderId
+            var resolvedGrinderName = grinderName.trim().take(80)
+            var resolvedGrindUnit = grindUnit
+            var resolvedGrinderThreshold = grinderCleanThreshold.coerceIn(0, 2000)
+            var resolvedCalibration = grinderCalibrationNote.trim().take(1200)
+            var newGrinderRef: com.google.firebase.firestore.DocumentReference? = null
+            var seedCleanCount = 0
+            var seedLastCleanedAt: com.google.firebase.Timestamp? = null
+
+            if (cleanSelectedGrinderId.isNotBlank()) {
+                val gSnap = grindersCol.document(cleanSelectedGrinderId).get().await()
+                if (gSnap.exists()) {
+                    resolvedGrinderName = gSnap.getString("name")?.take(80).orEmpty().ifBlank { resolvedGrinderName }
+                    resolvedGrindUnit = GrindUnit.fromWire(gSnap.getString("grindUnit"))
+                    resolvedGrinderThreshold = (gSnap.get("cleanThreshold") as? Number)?.toInt()?.coerceIn(0, 2000)
+                        ?: resolvedGrinderThreshold
+                    resolvedCalibration = gSnap.getString("calibrationNote")?.take(1200).orEmpty()
+                } else {
+                    resolvedGrinderId = ""
+                }
+            }
+
+            if (resolvedGrinderId.isBlank()) {
+                // Auto-create a shared Grinder doc when creating a new station or upgrading a legacy one.
+                if (!existingId.isNullOrBlank()) {
+                    val existingSnap = col.document(existingId).get().await()
+                    if (existingSnap.exists()) {
+                        seedCleanCount = ((existingSnap.get("grinderCleanCount") as? Number)?.toInt() ?: 0)
+                            .coerceIn(0, 100_000)
+                        seedLastCleanedAt = existingSnap.getTimestamp("lastGrinderCleanedAt")
+                    }
+                }
+                val ref = grindersCol.document()
+                newGrinderRef = ref
+                resolvedGrinderId = ref.id
+            }
+
+            val batch = db.batch()
+            if (newGrinderRef != null) {
+                val grinderPayload = mutableMapOf<String, Any>(
+                    "name" to resolvedGrinderName,
+                    "grindUnit" to resolvedGrindUnit.wireValue,
+                    "cleanCount" to seedCleanCount,
+                    "cleanThreshold" to resolvedGrinderThreshold,
+                    "calibrationNote" to resolvedCalibration,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (seedLastCleanedAt != null) {
+                    grinderPayload["lastCleanedAt"] = seedLastCleanedAt
+                }
+                batch.set(newGrinderRef, grinderPayload)
+            }
+
             if (existingId.isNullOrBlank()) {
                 val ref = col.document()
                 path = ref.path
-                ref.set(
+                batch.set(
+                    ref,
                     mapOf(
                         "name" to name.trim().take(60),
                         "method" to method.wireValue,
                         "machineName" to machineName.trim().take(80),
-                        "grinderName" to grinderName.trim().take(80),
-                        "grindUnit" to grindUnit.wireValue,
+                        "grinderId" to resolvedGrinderId,
+                        "grinderName" to resolvedGrinderName,
+                        "grindUnit" to resolvedGrindUnit.wireValue,
                         "shotCount" to 0,
                         "maintenanceThreshold" to threshold,
                         "descalingCount" to 0,
                         "descalingThreshold" to safeDescale,
-                        "grinderCleanCount" to 0,
-                        "grinderCleanThreshold" to safeGrinder,
-                        "grinderCalibrationNote" to cleanCalibration,
+                        "grinderCleanCount" to seedCleanCount,
+                        "grinderCleanThreshold" to resolvedGrinderThreshold,
+                        "grinderCalibrationNote" to resolvedCalibration,
                         "photoId" to cleanPhotoId,
                         "photoData" to safePhoto,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+                batch.commit().await()
                 Result.success(ref.id)
             } else {
                 val ref = col.document(existingId)
                 path = ref.path
-                ref.update(
+                batch.update(
+                    ref,
                     mapOf(
                         "name" to name.trim().take(60),
                         "method" to method.wireValue,
                         "machineName" to machineName.trim().take(80),
-                        "grinderName" to grinderName.trim().take(80),
-                        "grindUnit" to grindUnit.wireValue,
+                        "grinderId" to resolvedGrinderId,
+                        "grinderName" to resolvedGrinderName,
+                        "grindUnit" to resolvedGrindUnit.wireValue,
                         "maintenanceThreshold" to threshold,
                         "descalingThreshold" to safeDescale,
-                        "grinderCleanThreshold" to safeGrinder,
-                        "grinderCalibrationNote" to cleanCalibration,
+                        "grinderCleanThreshold" to resolvedGrinderThreshold,
+                        "grinderCalibrationNote" to resolvedCalibration,
                         "photoId" to cleanPhotoId,
                         "photoData" to safePhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+                batch.commit().await()
                 Result.success(existingId)
             }
         } catch (e: CancellationException) {
@@ -1000,7 +1221,8 @@ class DialInRepository(private val db: FirebaseFirestore) {
         recommendationKey: String,
         recommendation: String,
         isPinnedSweetSpot: Boolean = false,
-        adjustInventoryAndCounters: Boolean = true
+        adjustInventoryAndCounters: Boolean = true,
+        grinderId: String? = null
     ): Result<String> {
         val houseRef = db.collection("households").document(householdId)
         val logRef = houseRef.collection("brewLogs").document()
@@ -1024,10 +1246,18 @@ class DialInRepository(private val db: FirebaseFirestore) {
             db.runTransaction { tx ->
                 val beanSnap = tx.get(beanRef)
                 val stationSnap = tx.get(stationRef)
+                val resolvedGrinderId = grinderId?.trim()?.takeIf { it.isNotBlank() }
+                    ?: stationSnap.getString("grinderId").orEmpty().trim()
+                val grinderRef = if (resolvedGrinderId.isNotBlank()) {
+                    houseRef.collection("grinders").document(resolvedGrinderId)
+                } else null
+                val grinderSnap = grinderRef?.let { tx.get(it) }
+
                 val currentRem = (beanSnap.get("remainingWeightG") as? Number)?.toDouble() ?: 0.0
                 val currentShots = (stationSnap.get("shotCount") as? Number)?.toInt() ?: 0
                 val currentDescale = (stationSnap.get("descalingCount") as? Number)?.toInt() ?: 0
                 val currentGrinder = (stationSnap.get("grinderCleanCount") as? Number)?.toInt() ?: 0
+                val currentSharedGrinder = (grinderSnap?.get("cleanCount") as? Number)?.toInt() ?: 0
                 val nextRem = DialInEngine.roundTo2(max(0.0, currentRem - safeDose))
 
                 val logPayload = mapOf(
@@ -1035,6 +1265,7 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     "brewerName" to brewerName,
                     "beanId" to beanId,
                     "stationId" to stationId,
+                    "grinderId" to resolvedGrinderId,
                     "isPinnedSweetSpot" to isPinnedSweetSpot,
                     "doseG" to safeDose,
                     "yieldG" to safeYield,
@@ -1072,6 +1303,15 @@ class DialInRepository(private val db: FirebaseFirestore) {
                             "shotCount" to (currentShots + 1),
                             "descalingCount" to (currentDescale + 1),
                             "grinderCleanCount" to (currentGrinder + 1),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (adjustInventoryAndCounters && grinderRef != null && grinderSnap?.exists() == true) {
+                    tx.update(
+                        grinderRef,
+                        mapOf(
+                            "cleanCount" to (currentSharedGrinder + 1),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1213,6 +1453,12 @@ class DialInRepository(private val db: FirebaseFirestore) {
                 db.runTransaction { tx ->
                     val beanSnap = tx.get(beanRef)
                     val stationSnap = tx.get(stationRef)
+                    val resolvedGrinderId = log.grinderId.trim().takeIf { it.isNotBlank() }
+                        ?: stationSnap.getString("grinderId").orEmpty().trim()
+                    val grinderRef = if (resolvedGrinderId.isNotBlank()) {
+                        houseRef.collection("grinders").document(resolvedGrinderId)
+                    } else null
+                    val grinderSnap = grinderRef?.let { tx.get(it) }
                     val sharedSnap = sharedRef?.let { tx.get(it) }
                     tx.delete(logRef)
                     if (sharedRef != null && sharedSnap?.exists() == true && sharedSnap.getString("authorUid") == uid) {
@@ -1239,6 +1485,16 @@ class DialInRepository(private val db: FirebaseFirestore) {
                                 "shotCount" to max(0, currentShots - 1),
                                 "descalingCount" to max(0, currentDescale - 1),
                                 "grinderCleanCount" to max(0, currentGrinder - 1),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    if (grinderRef != null && grinderSnap?.exists() == true) {
+                        val currentSharedGrinder = (grinderSnap.get("cleanCount") as? Number)?.toInt() ?: 0
+                        tx.update(
+                            grinderRef,
+                            mapOf(
+                                "cleanCount" to max(0, currentSharedGrinder - 1),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )

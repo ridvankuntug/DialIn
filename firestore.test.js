@@ -1056,3 +1056,154 @@ test("SharedBrew snapshots support unlisted get-by-ID, author-only writes, and b
   await assertSucceeds(unshareBatch.commit());
 });
 
+test("Shared grinders CRUD, counter sync, reset, outsider denial, and station/brewLog grinderId", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const created = pastTs(9000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await seedHousehold(ctx.firestore(), true);
+  });
+
+  const grinderRef = ownerDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40");
+  const stationV60Ref = ownerDb.collection("households").doc(HOUSE_ID).collection("stations").doc("st_v60");
+  const beanRef = ownerDb.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_flt");
+  const logRef = ownerDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_v60");
+
+  // Create shared grinder by member
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40").set({
+      name: "Comandante C40",
+      grindUnit: "click",
+      cleanCount: 0,
+      cleanThreshold: 100,
+      calibrationNote: "Standard axle, zero at burr lock",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Outsider cannot read, list, write, or delete grinders
+  await assertFails(outsiderDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40").get());
+  await assertFails(outsiderDb.collection("households").doc(HOUSE_ID).collection("grinders").get());
+  await assertFails(
+    outsiderDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40").update({
+      cleanCount: 1,
+      updatedAt: pastTs(5000),
+    })
+  );
+  await assertFails(outsiderDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40").delete());
+
+  // Member can read and list household grinders
+  await assertSucceeds(memberDb.collection("households").doc(HOUSE_ID).collection("grinders").get());
+
+  // Invalid unit or oversized calibration note denied
+  await assertFails(
+    grinderRef.update({
+      grindUnit: "invalid_unit",
+      updatedAt: pastTs(4500),
+    })
+  );
+  await assertFails(
+    grinderRef.update({
+      calibrationNote: "x".repeat(1201),
+      updatedAt: pastTs(4500),
+    })
+  );
+
+  // Link station & brewLog with grinderId
+  await assertSucceeds(
+    stationV60Ref.set({
+      name: "V60",
+      method: "FILTER",
+      machineName: "Hario V60",
+      grinderId: "gr_c40",
+      grinderName: "Comandante C40",
+      grindUnit: "click",
+      shotCount: 0,
+      maintenanceThreshold: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    beanRef.set({
+      name: "Kenya",
+      roaster: "Roaster B",
+      method: "FILTER",
+      stationId: "st_v60",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 250,
+      degassingDays: 4,
+      expectedTastingNotes: ["fruity"],
+      restockCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    logRef.set({
+      userId: OWNER_UID,
+      brewerName: "Barista A",
+      beanId: "bn_flt",
+      stationId: "st_v60",
+      grinderId: "gr_c40",
+      isPinnedSweetSpot: false,
+      doseG: 15,
+      yieldG: 250,
+      timeSeconds: 180,
+      grindSetting: 26,
+      tastingNotes: ["fruity"],
+      rating: 4,
+      notes: "Bright cup",
+      recommendationKey: "rec_filter_keep",
+      recommendation: "Keep",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Increment shared grinder counter
+  await assertSucceeds(
+    grinderRef.update({
+      cleanCount: 1,
+      updatedAt: pastTs(4000),
+    })
+  );
+
+  // Edit shared grinder metadata
+  await assertSucceeds(
+    grinderRef.update({
+      name: "Comandante C40 MK4",
+      grindUnit: "click",
+      cleanThreshold: 120,
+      calibrationNote: "Updated note",
+      updatedAt: pastTs(3500),
+    })
+  );
+
+  // Reset cleaning counter (cleanCount must be 0 when touching lastCleanedAt)
+  await assertFails(
+    grinderRef.update({
+      cleanCount: 1,
+      lastCleanedAt: pastTs(3000),
+      updatedAt: pastTs(3000),
+    })
+  );
+  await assertSucceeds(
+    grinderRef.update({
+      cleanCount: 0,
+      lastCleanedAt: pastTs(2500),
+      updatedAt: pastTs(2500),
+    })
+  );
+
+  // Member can delete grinder
+  await assertSucceeds(
+    memberDb.collection("households").doc(HOUSE_ID).collection("grinders").doc("gr_c40").delete()
+  );
+});
+
+

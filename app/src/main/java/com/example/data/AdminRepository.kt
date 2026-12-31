@@ -360,7 +360,7 @@ class AdminRepository(private val db: FirebaseFirestore) {
     suspend fun deleteHouseholdDeep(householdId: String, name: String, inviteCode: String): Result<Unit> = try {
         requireAdminEmail()
         val houseRef = db.collection("households").document(householdId)
-        val subCollections = listOf("members", "stations", "beans", "brewLogs", "devices", "photoRelay", "photoRequests")
+        val subCollections = listOf("members", "grinders", "stations", "beans", "brewLogs", "devices", "photoRelay", "photoRequests")
         val childRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
         for (colName in subCollections) {
             val snap = houseRef.collection(colName).get().await()
