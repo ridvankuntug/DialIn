@@ -284,6 +284,12 @@
     <string name="stations_maintenance_not_required">Bakım gerekmiyor</string>
     <string name="stations_maintenance_tracking_off">Takip kapalı</string>
     <string name="stations_form_threshold_hint_zero">0 = Takip dışı (ör. V60, Chemex)</string>
+    <string name="stations_last_grind_label">SON ÖĞÜTME AYARI</string>
+    <string name="stations_last_grind_empty_title">Henüz kayıt yok</string>
+    <string name="stations_last_grind_empty_desc">Bu istasyonda ilk demleme kaydedildiğinde son kademe ayarı burada görünür.</string>
+    <string name="stations_last_grind_sweet_spot">Sweet Spot</string>
+    <string name="stations_last_grind_rating_fmt">%1$d/5</string>
+    <string name="stations_dropdown_grind_fmt">%1$s %2$s</string>
     <string name="maint_notif_channel_name">İstasyon Bakım Uyarıları</string>
     <string name="maint_notif_channel_desc">Grup, kireç çözme ve değirmen temizlik eşikleri dolduğunda bildirim gönderir.</string>
     <string name="maint_notif_title">%1$s · Bakım Zamanı</string>
@@ -636,4 +642,41 @@
     <string name="feedback_meta_note">Gönderimle birlikte uygulama sürümü (v%1$s) ve cihaz modeli (%2$s) paylaşılır.</string>
     <string name="feedback_send_action">Gönder</string>
     <string name="feedback_sent_success">Geri bildirimin gönderildi, teşekkürler!</string>
+
+    <!-- Shared Brew Links & Import -->
+    <string name="share_recipe_link_prefix">Uygulamada Aç</string>
+    <string name="history_shared_badge">Paylaşımda</string>
+    <string name="share_manage_title">Paylaşılan Reçete</string>
+    <string name="share_manage_desc">Bu demleme aktif bir paylaşım linkiyle görüntülenebilir.</string>
+    <string name="share_manage_link_label">Paylaşım Linki</string>
+    <string name="share_manage_copy">Linki Kopyala</string>
+    <string name="share_manage_copied">Paylaşım linki kopyalandı.</string>
+    <string name="share_manage_share_again">Paylaş (WhatsApp vb.)</string>
+    <string name="share_manage_unshare">Paylaşımı Kapat</string>
+    <string name="share_unshared_success">Reçete paylaşımı kapatıldı.</string>
+    <string name="shared_brew_preview_title">Paylaşılan Reçete</string>
+    <string name="shared_brew_author_subtitle">%1$s tarafından paylaşıldı</string>
+    <string name="shared_brew_loading">Paylaşılan reçete yükleniyor…</string>
+    <string name="shared_brew_not_found_title">Reçete Bulunamadı</string>
+    <string name="shared_brew_not_found_desc">Bu paylaşım linki kaldırılmış veya geçersiz olabilir.</string>
+    <string name="shared_brew_error_desc">Reçete yüklenirken bir sorun oluştu.</string>
+    <string name="shared_brew_reference_title">Gönderen Referans Bilgileri (Salt Okunur)</string>
+    <string name="shared_brew_reference_disclaimer">Bu ekipman ve çekirdek bilgileri evine eklenmez; yalnızca kendi barında uyarlaman için gösterilir.</string>
+    <string name="shared_brew_ref_bean">Çekirdek</string>
+    <string name="shared_brew_ref_station">Ekipman</string>
+    <string name="shared_brew_import_target_title">Kendi Barında Eşleştir</string>
+    <string name="shared_brew_select_station">Kendi İstasyonun</string>
+    <string name="shared_brew_select_bean">Kendi Çekirdeğin</string>
+    <string name="shared_brew_no_station_hint">İçe aktarmak için önce kendi evine bir istasyon eklemelisin.</string>
+    <string name="shared_brew_no_bean_hint">İçe aktarmak için önce kendi evine bir çekirdek eklemelisin.</string>
+    <string name="shared_brew_grinder_mismatch_warning">Gönderenin öğütüm ayarı (%1$s · %2$s) seçtiğin istasyondan (%3$s) farklı olabilir; formu aktardıktan sonra kendi öğütücüne göre ince ayar yap.</string>
+    <string name="shared_brew_ask_include_note">Gönderenin ekipman referansını ve demleme notunu kendi notlarıma ekle</string>
+    <string name="shared_brew_import_cta">Reçeteyi Forma Aktar</string>
+    <string name="shared_brew_import_note_header">[Referans · %1$s]</string>
+    <string name="shared_brew_import_note_bean">Çekirdek: %1$s</string>
+    <string name="shared_brew_import_note_gear">Ekipman: %1$s · %2$s</string>
+    <string name="shared_brew_import_note_grind_only">Öğütme ref: %1$s</string>
+    <string name="shared_brew_imported_msg">Reçete demleme formuna aktarıldı.</string>
+    <string name="auth_pending_shared_brew_banner">Paylaşılan demleme reçetesini görmek için Google ile giriş yap.</string>
+    <string name="shared_brew_gate_hint">Önce bir kahve evine katıl veya oluştur; ardından paylaşılan reçete otomatik açılacak.</string>
 </resources>

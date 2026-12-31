@@ -131,6 +131,7 @@ fun BrewHubScreen(
     ) -> Unit = { _, _, _, _ -> },
     onAskAiCoach: (bean: Bean, station: BrewStation) -> Unit = { _, _ -> },
     onClearCoach: () -> Unit = {},
+    onShareLog: (log: BrewLog, bean: Bean?, station: BrewStation?) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit
 ) {
     if (subTab == BrewSubTab.HISTORY) {
@@ -222,6 +223,7 @@ fun BrewHubScreen(
                         onUseRecipe = onUseRecipe,
                         onUpdateLog = onUpdateLog,
                         onDeleteLog = onDeleteLog,
+                        onShareLog = onShareLog,
                         onShowMessage = onShowMessage,
                         showHeader = false
                     )

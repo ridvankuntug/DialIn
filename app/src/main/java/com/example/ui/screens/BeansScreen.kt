@@ -121,6 +121,7 @@ fun BeansScreen(
     onAskAiCoach: (Bean, BrewStation?) -> Unit = { _, _ -> },
     onClearCoach: () -> Unit = {},
     onBrewBean: (Bean) -> Unit = {},
+    onShareSweetSpot: (log: BrewLog, bean: Bean, station: BrewStation?) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {}
 ) {
     var methodFilterName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -396,7 +397,8 @@ fun BeansScreen(
             onRestock = { restockingBeanId = fresh.id },
             onEdit = { editingBeanId = fresh.id },
             onDelete = { deletingBeanId = fresh.id },
-            onUnpinSweetSpot = onUnpinSweetSpot
+            onUnpinSweetSpot = onUnpinSweetSpot,
+            onShareSweetSpot = onShareSweetSpot
         )
     }
 

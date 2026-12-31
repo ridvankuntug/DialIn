@@ -250,6 +250,8 @@ service cloud.firestore {
              data.beanId is string && isValidId(data.beanId) &&
              data.stationId is string && isValidId(data.stationId) &&
              data.isPinnedSweetSpot is bool &&
+             (!('isShared' in data) || data.isShared is bool) &&
+             (!('shareId' in data) || (data.shareId is string && data.shareId.size() <= 32)) &&
              data.doseG is number && data.doseG >= 0.5 && data.doseG <= 200 &&
              data.yieldG is number && data.yieldG >= 1 && data.yieldG <= 3000 &&
              data.timeSeconds is int && data.timeSeconds >= 1 && data.timeSeconds <= 1200 &&
@@ -266,6 +268,35 @@ service cloud.firestore {
              data.notes is string && data.notes.size() <= 500 &&
              data.recommendationKey is string && data.recommendationKey.size() <= 80 &&
              data.recommendation is string && data.recommendation.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedBrew(data) {
+      return data.shareId is string && isValidId(data.shareId) && data.shareId.size() <= 32 &&
+             data.authorUid is string && isValidId(data.authorUid) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             (!('sourceLogId' in data) || (data.sourceLogId is string && (data.sourceLogId.size() == 0 || isValidId(data.sourceLogId)))) &&
+             data.beanName is string && data.beanName.size() >= 1 && data.beanName.size() <= 80 &&
+             (!('beanRoaster' in data) || (data.beanRoaster is string && data.beanRoaster.size() <= 80)) &&
+             (!('beanOriginSummary' in data) || (data.beanOriginSummary is string && data.beanOriginSummary.size() <= 200)) &&
+             data.method in ['ESPRESSO', 'FILTER'] &&
+             (!('machineName' in data) || (data.machineName is string && data.machineName.size() <= 80)) &&
+             (!('grinderName' in data) || (data.grinderName is string && data.grinderName.size() <= 80)) &&
+             data.grindUnit in ['click', 'step', 'number', 'micron'] &&
+             data.doseG is number && data.doseG >= 0.5 && data.doseG <= 200 &&
+             data.yieldG is number && data.yieldG >= 1 && data.yieldG <= 3000 &&
+             data.timeSeconds is int && data.timeSeconds >= 1 && data.timeSeconds <= 1200 &&
+             data.grindSetting is number && data.grindSetting >= 0 && data.grindSetting <= 5000 &&
+             (!('waterTempC' in data) || (data.waterTempC is number && data.waterTempC >= 60 && data.waterTempC <= 100)) &&
+             (!('waterProfile' in data) || (data.waterProfile is string && data.waterProfile.size() <= 120)) &&
+             (!('equipmentDetail' in data) || (data.equipmentDetail is string && data.equipmentDetail.size() <= 120)) &&
+             (!('tdsPercent' in data) || (data.tdsPercent is number && data.tdsPercent >= 0 && data.tdsPercent <= 25)) &&
+             data.tastingNotes is list && data.tastingNotes.size() <= 12 &&
+             (data.tastingNotes.size() == 0 || data.tastingNotes[0] is string) &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.isPinnedSweetSpot is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -543,7 +574,7 @@ service cloud.firestore {
                          isValidId(logId) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'brewerName', 'beanId', 'stationId', 'isPinnedSweetSpot', 'isShared', 'shareId', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'createdAt', 'updatedAt']) &&
                          isValidBrewLog(incoming()) &&
                          exists(/databases/$(database)/documents/households/$(householdId)/beans/$(incoming().beanId)) &&
                          exists(/databases/$(database)/documents/households/$(householdId)/stations/$(incoming().stationId));
@@ -556,9 +587,9 @@ service cloud.firestore {
                            (
                              isHouseholdMember(householdId) &&
                              (
-                               // Action: Author edits their own brew log
+                               // Action: Author edits their own brew log or toggles sharing
                                (existing().userId == request.auth.uid &&
-                                incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'updatedAt'])) ||
+                                incoming().diff(existing()).affectedKeys().hasOnly(['doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'grindPhotoId', 'grindPhotoData', 'tastingNotes', 'rating', 'notes', 'recommendationKey', 'recommendation', 'isPinnedSweetSpot', 'isShared', 'shareId', 'updatedAt'])) ||
                                // Action: Household member pins/unpins Sweet Spot
                                incoming().diff(existing()).affectedKeys().hasOnly(['isPinnedSweetSpot', 'updatedAt'])
                              )
@@ -651,6 +682,32 @@ service cloud.firestore {
 
         allow delete: if (isHouseholdMember(householdId) && isValidId(photoId)) || isAppAdmin();
       }
+    }
+
+    // 4. Shared Brew Recipe Snapshots (unlisted get-by-ID, author-owned, no enumeration)
+    match /sharedBrews/{shareId} {
+      allow get: if isSignedIn() && isValidId(shareId);
+      allow list: if isAppAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(shareId) &&
+                       incoming().shareId == shareId &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['shareId', 'authorUid', 'authorName', 'beanName', 'method', 'grindUnit', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'tastingNotes', 'rating', 'notes', 'isPinnedSweetSpot', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['shareId', 'authorUid', 'authorName', 'sourceLogId', 'beanName', 'beanRoaster', 'beanOriginSummary', 'method', 'machineName', 'grinderName', 'grindUnit', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'tastingNotes', 'rating', 'notes', 'isPinnedSweetSpot', 'createdAt', 'updatedAt']) &&
+                       isValidSharedBrew(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(shareId) &&
+                       existing().authorUid == request.auth.uid &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().shareId == existing().shareId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['shareId', 'authorUid', 'authorName', 'sourceLogId', 'beanName', 'beanRoaster', 'beanOriginSummary', 'method', 'machineName', 'grinderName', 'grindUnit', 'doseG', 'yieldG', 'timeSeconds', 'grindSetting', 'waterTempC', 'waterProfile', 'equipmentDetail', 'tdsPercent', 'tastingNotes', 'rating', 'notes', 'isPinnedSweetSpot', 'createdAt', 'updatedAt']) &&
+                       isValidSharedBrew(incoming());
+
+      allow delete: if (isSignedIn() && isValidId(shareId) && existing().authorUid == request.auth.uid) ||
+                       isAppAdmin();
     }
   }
 }

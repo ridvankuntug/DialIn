@@ -261,6 +261,23 @@ fun QuickLogScreen(
         } else {
             useTemp = false
         }
+        if (recipe.waterProfile != null) {
+            waterProfile = recipe.waterProfile
+        }
+        if (recipe.equipmentDetail != null) {
+            equipmentDetail = recipe.equipmentDetail
+        }
+        if (recipe.tdsPercent != null) {
+            tdsText = DialInEngine.formatNumber(recipe.tdsPercent)
+        } else if (recipe.waterProfile != null || recipe.notes != null) {
+            tdsText = ""
+        }
+        if (recipe.notes != null) {
+            notesText = recipe.notes
+        }
+        if (!recipe.waterProfile.isNullOrBlank() || !recipe.equipmentDetail.isNullOrBlank() || recipe.tdsPercent != null) {
+            detailsExpanded = true
+        }
         onConsumePreloadedRecipe()
         onShowMessage(context.getString(R.string.log_recipe_loaded))
     }

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
@@ -63,6 +65,7 @@ import com.example.ui.theme.TerracottaWarn
 @Composable
 fun AuthScreen(
     pendingInviteCode: String?,
+    pendingSharedBrewId: String? = null,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -86,9 +89,16 @@ fun AuthScreen(
             .fillMaxSize()
             .background(EspressoObsidian)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_auth_hero_1797771595260),
+        val heroPreviewPainter = if (LocalInspectionMode.current) {
+            painterResource(id = R.drawable.img_auth_hero)
+        } else {
+            null
+        }
+        AsyncImage(
+            model = R.drawable.img_auth_hero,
             contentDescription = stringResource(R.string.app_name),
+            placeholder = heroPreviewPainter,
+            error = heroPreviewPainter,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
@@ -165,6 +175,32 @@ fun AuthScreen(
                             )
                             Text(
                                 text = stringResource(R.string.auth_pending_invite_banner, pendingInviteCode),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CopperLight
+                            )
+                        }
+                    }
+                } else if (!pendingSharedBrewId.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CopperContainer.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, GoldSweetSpot.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = GoldSweetSpot,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.auth_pending_shared_brew_banner),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CopperLight
                             )

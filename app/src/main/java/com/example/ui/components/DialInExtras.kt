@@ -797,12 +797,13 @@ fun PhotoAttachmentRow(
 }
 
 object RecipeShareHelper {
-    fun shareRecipe(
+    fun buildShareBody(
         context: Context,
         bean: Bean?,
         station: BrewStation?,
-        log: BrewLog
-    ) {
+        log: BrewLog,
+        shareUrl: String? = null
+    ): String {
         val beanTitle = bean?.let { "${it.name} (${it.roaster})" } ?: "DialIn"
         val stationLine = station?.let {
             "${it.name} · ${it.machineName} / ${it.grinderName}"
@@ -817,7 +818,7 @@ object RecipeShareHelper {
         } else {
             context.getString(R.string.share_recipe_header)
         }
-        val body = buildString {
+        return buildString {
             appendLine(header)
             appendLine(beanTitle)
             if (stationLine.isNotBlank()) appendLine(stationLine)
@@ -830,8 +831,27 @@ object RecipeShareHelper {
             appendLine("${context.getString(R.string.share_tasting_prefix)}: $notesPart")
             appendLine("${context.getString(R.string.share_rating_prefix)}: ${log.rating}/5")
             if (log.notes.isNotBlank()) appendLine(log.notes)
+            if (!shareUrl.isNullOrBlank()) {
+                appendLine()
+                appendLine("${context.getString(R.string.share_recipe_link_prefix)}: $shareUrl")
+            }
         }.trim()
+    }
 
+    fun shareRecipe(
+        context: Context,
+        bean: Bean?,
+        station: BrewStation?,
+        log: BrewLog,
+        shareUrl: String? = null
+    ) {
+        val body = buildShareBody(
+            context = context,
+            bean = bean,
+            station = station,
+            log = log,
+            shareUrl = shareUrl
+        )
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, body)

@@ -19,6 +19,7 @@ import com.example.data.model.OperationType
 import com.example.data.model.PhotoRelayDoc
 import com.example.data.model.PhotoRequestDoc
 import com.example.data.model.PhotoRequestStatus
+import com.example.data.model.SharedBrew
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -1200,14 +1201,23 @@ class DialInRepository(private val db: FirebaseFirestore) {
         val houseRef = db.collection("households").document(householdId)
         val logRef = houseRef.collection("brewLogs").document(log.id)
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val sharedRef = if (log.shareId.isNotBlank() && log.userId == uid) {
+                db.collection("sharedBrews").document(log.shareId)
+            } else {
+                null
+            }
             if (restoreStockAndCounter) {
                 val beanRef = houseRef.collection("beans").document(log.beanId)
                 val stationRef = houseRef.collection("stations").document(log.stationId)
                 db.runTransaction { tx ->
                     val beanSnap = tx.get(beanRef)
                     val stationSnap = tx.get(stationRef)
+                    val sharedSnap = sharedRef?.let { tx.get(it) }
                     tx.delete(logRef)
+                    if (sharedRef != null && sharedSnap?.exists() == true && sharedSnap.getString("authorUid") == uid) {
+                        tx.delete(sharedRef)
+                    }
                     if (beanSnap.exists()) {
                         val currentRem = (beanSnap.get("remainingWeightG") as? Number)?.toDouble() ?: 0.0
                         val restored = (currentRem + log.doseG).coerceAtMost(50000.0)
@@ -1235,13 +1245,220 @@ class DialInRepository(private val db: FirebaseFirestore) {
                     }
                 }.await()
             } else {
-                logRef.delete().await()
+                val sharedSnap = sharedRef?.get()?.await()
+                if (sharedRef != null && sharedSnap?.exists() == true && sharedSnap.getString("authorUid") == uid) {
+                    val batch = db.batch()
+                    batch.delete(logRef)
+                    batch.delete(sharedRef)
+                    batch.commit().await()
+                } else {
+                    logRef.delete().await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, logRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Shared Brew Recipes (/sharedBrews/{shareId}) ---
+
+    suspend fun publishSharedBrew(
+        householdId: String,
+        log: BrewLog,
+        bean: Bean?,
+        station: BrewStation?,
+        shareId: String
+    ): Result<String> {
+        var path = "sharedBrews/$shareId"
+        return try {
+            val uid = requireUserId()
+            var cleanShareId = shareId.trim().take(32)
+            if (!BrewShareLinkHelper.isValidShareId(cleanShareId)) {
+                cleanShareId = BrewShareLinkHelper.generateShareId()
+            }
+            var sharedRef = db.collection("sharedBrews").document(cleanShareId)
+            path = sharedRef.path
+            var existingSnap = sharedRef.get().await()
+            if (existingSnap.exists() && existingSnap.getString("authorUid") != uid) {
+                cleanShareId = BrewShareLinkHelper.generateShareId()
+                sharedRef = db.collection("sharedBrews").document(cleanShareId)
+                path = sharedRef.path
+                existingSnap = sharedRef.get().await()
+            }
+
+            val authorName = log.brewerName.trim().ifBlank { currentDisplayName() }.take(80)
+            val sourceLogId = log.id.trim().take(128)
+            val beanName = bean?.name?.trim()?.ifBlank { null }?.take(80) ?: "DialIn"
+            val beanRoaster = bean?.roaster?.trim()?.take(80).orEmpty()
+            val beanOriginSummary = bean?.let {
+                listOf(it.region, it.variety, it.process, it.altitude)
+                    .map { s -> s.trim() }
+                    .filter { s -> s.isNotEmpty() }
+                    .joinToString(" · ")
+                    .take(200)
+            }.orEmpty()
+            val method = (station?.methodEnum() ?: bean?.methodEnum() ?: BrewMethod.ESPRESSO).wireValue
+            val machineName = station?.machineName?.trim()?.take(80).orEmpty()
+            val grinderName = station?.grinderName?.trim()?.take(80).orEmpty()
+            val grindUnit = (station?.grindUnitEnum() ?: GrindUnit.CLICK).wireValue
+            val safeDose = DialInEngine.roundTo2(log.doseG.coerceIn(0.5, 200.0))
+            val safeYield = DialInEngine.roundTo2(log.yieldG.coerceIn(1.0, 3000.0))
+            val safeTime = log.timeSeconds.coerceIn(1, 1200)
+            val safeGrind = DialInEngine.roundTo2(log.grindSetting.coerceIn(0.0, 5000.0))
+            val safeTemp = log.waterTempC?.let { DialInEngine.roundTo2(it.coerceIn(60.0, 100.0)) }
+            val cleanWaterProfile = log.waterProfile.trim().take(120)
+            val cleanEquipDetail = log.equipmentDetail.trim().take(120)
+            val safeTds = log.tdsPercent?.let { DialInEngine.roundTo2(it.coerceIn(0.0, 25.0)) }
+            val clampedNotes = log.tastingNotes.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12)
+            val safeRating = log.rating.coerceIn(1, 5)
+            val cleanNotes = log.notes.trim().take(500)
+
+            val batch = db.batch()
+            if (existingSnap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "authorName" to authorName,
+                    "sourceLogId" to sourceLogId,
+                    "beanName" to beanName,
+                    "beanRoaster" to beanRoaster,
+                    "beanOriginSummary" to beanOriginSummary,
+                    "method" to method,
+                    "machineName" to machineName,
+                    "grinderName" to grinderName,
+                    "grindUnit" to grindUnit,
+                    "doseG" to safeDose,
+                    "yieldG" to safeYield,
+                    "timeSeconds" to safeTime,
+                    "grindSetting" to safeGrind,
+                    "waterProfile" to cleanWaterProfile,
+                    "equipmentDetail" to cleanEquipDetail,
+                    "tastingNotes" to clampedNotes,
+                    "rating" to safeRating,
+                    "notes" to cleanNotes,
+                    "isPinnedSweetSpot" to log.isPinnedSweetSpot,
+                    "waterTempC" to (safeTemp ?: FieldValue.delete()),
+                    "tdsPercent" to (safeTds ?: FieldValue.delete()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.update(sharedRef, updates)
+            } else {
+                val payload = mapOf(
+                    "shareId" to cleanShareId,
+                    "authorUid" to uid,
+                    "authorName" to authorName,
+                    "sourceLogId" to sourceLogId,
+                    "beanName" to beanName,
+                    "beanRoaster" to beanRoaster,
+                    "beanOriginSummary" to beanOriginSummary,
+                    "method" to method,
+                    "machineName" to machineName,
+                    "grinderName" to grinderName,
+                    "grindUnit" to grindUnit,
+                    "doseG" to safeDose,
+                    "yieldG" to safeYield,
+                    "timeSeconds" to safeTime,
+                    "grindSetting" to safeGrind,
+                    "waterTempC" to safeTemp,
+                    "waterProfile" to cleanWaterProfile,
+                    "equipmentDetail" to cleanEquipDetail,
+                    "tdsPercent" to safeTds,
+                    "tastingNotes" to clampedNotes,
+                    "rating" to safeRating,
+                    "notes" to cleanNotes,
+                    "isPinnedSweetSpot" to log.isPinnedSweetSpot,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(sharedRef, payload)
+            }
+
+            if (log.userId == uid && log.id.isNotBlank() && householdId.isNotBlank()) {
+                val logRef = db.collection("households").document(householdId)
+                    .collection("brewLogs").document(log.id)
+                batch.update(
+                    logRef,
+                    mapOf(
+                        "isShared" to true,
+                        "shareId" to cleanShareId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(cleanShareId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unshareBrewLog(
+        householdId: String,
+        log: BrewLog
+    ): Result<Unit> {
+        val logPath = "households/$householdId/brewLogs/${log.id}"
+        return try {
+            val uid = requireUserId()
+            val batch = db.batch()
+            var hasOps = false
+            if (log.userId == uid && log.id.isNotBlank() && householdId.isNotBlank()) {
+                val logRef = db.collection("households").document(householdId)
+                    .collection("brewLogs").document(log.id)
+                batch.update(
+                    logRef,
+                    mapOf(
+                        "isShared" to false,
+                        "shareId" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                hasOps = true
+            }
+            if (log.shareId.isNotBlank()) {
+                val sharedRef = db.collection("sharedBrews").document(log.shareId)
+                val sharedSnap = sharedRef.get().await()
+                if (sharedSnap.exists() && sharedSnap.getString("authorUid") == uid) {
+                    batch.delete(sharedRef)
+                    hasOps = true
+                }
+            }
+            if (hasOps) {
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getSharedBrew(shareId: String): Result<SharedBrew?> {
+        val clean = shareId.trim()
+        val path = "sharedBrews/$clean"
+        return try {
+            requireUserId()
+            if (!BrewShareLinkHelper.isValidShareId(clean)) {
+                return Result.success(null)
+            }
+            val snap = db.collection("sharedBrews").document(clean).get().await()
+            if (!snap.exists()) {
+                Result.success(null)
+            } else {
+                Result.success(
+                    snap.toObject(SharedBrew::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }

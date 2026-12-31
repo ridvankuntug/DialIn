@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,7 +27,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,16 +57,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DialInEngine
 import com.example.data.MaintenanceType
 import com.example.data.model.Bean
+import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.GrindUnit
@@ -69,17 +86,29 @@ import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperLight
+import com.example.ui.theme.CopperPrimary
+import com.example.ui.theme.CremaText
 import com.example.ui.theme.DialInMonoStyle
 import com.example.ui.theme.EspressoBorder
+import com.example.ui.theme.EspressoBorderSubtle
 import com.example.ui.theme.EspressoElevated
+import com.example.ui.theme.EspressoObsidian
 import com.example.ui.theme.EspressoSurface
+import com.example.ui.theme.FoamSecondary
+import com.example.ui.theme.GoldContainer
+import com.example.ui.theme.GoldSweetSpot
+import com.example.ui.theme.MutedUmber
 import com.example.ui.theme.TerracottaContainer
 import com.example.ui.theme.TerracottaWarn
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun StationsScreen(
     stations: List<BrewStation>,
     beans: List<Bean>,
+    brewLogs: List<BrewLog> = emptyList(),
     activeStationId: String?,
     onResetMaintenance: (String, MaintenanceType) -> Unit,
     onDeleteStation: (String) -> Unit,
@@ -160,9 +189,17 @@ fun StationsScreen(
                     it.stationId == displayedStation.id ||
                         (it.stationId.isNullOrBlank() && it.methodEnum() == displayedStation.methodEnum())
                 }
+                val lastLog = remember(displayedStation.id, brewLogs) {
+                    DialInEngine.latestLogForStation(displayedStation.id, brewLogs)
+                }
+                val lastBeanName = remember(lastLog?.beanId, beans) {
+                    lastLog?.let { log -> beans.firstOrNull { it.id == log.beanId }?.name }
+                }
                 StationCard(
                     station = displayedStation,
                     linkedBeanCount = linkedCount,
+                    lastLog = lastLog,
+                    lastBeanName = lastBeanName,
                     onResetMaintenance = { type -> onResetMaintenance(displayedStation.id, type) },
                     onEdit = { editingStationId = displayedStation.id },
                     onDelete = { deletingStationId = displayedStation.id }
@@ -241,6 +278,8 @@ fun StationsScreen(
 private fun StationCard(
     station: BrewStation,
     linkedBeanCount: Int,
+    lastLog: BrewLog?,
+    lastBeanName: String?,
     onResetMaintenance: (MaintenanceType) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -305,6 +344,13 @@ private fun StationCard(
                 }
             }
 
+            // Last Used Grinder Setting Hero Panel (primary live bar telemetry)
+            LastGrinderSettingPanel(
+                station = station,
+                lastLog = lastLog,
+                lastBeanName = lastBeanName
+            )
+
             // 3 Multi-Maintenance Progress Bars
             MaintenanceProgressRow(
                 label = stringResource(R.string.stations_maintenance_label),
@@ -360,6 +406,348 @@ private fun StationCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LastGrinderSettingPanel(
+    station: BrewStation,
+    lastLog: BrewLog?,
+    lastBeanName: String?
+) {
+    val unit = station.grindUnitEnum()
+    val unitLabel = stringResource(unit.labelRes)
+    val dialFraction = remember(lastLog?.grindSetting, unit) {
+        lastLog?.let { DialInEngine.grinderDialFraction(it.grindSetting, unit) }
+    }
+    val hasLog = lastLog != null
+
+    val borderColor = if (hasLog) CopperPrimary.copy(alpha = 0.42f) else EspressoBorder
+    val bgBrush = if (hasLog) {
+        Brush.linearGradient(
+            colors = listOf(
+                CopperContainer.copy(alpha = 0.62f),
+                EspressoElevated
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                EspressoElevated,
+                EspressoElevated
+            )
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .testTag("station_last_grind_panel_${station.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bgBrush)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = if (hasLog) CopperLight else MutedUmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.stations_last_grind_label),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.8.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (hasLog) CopperLight else MutedUmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (lastLog?.isPinnedSweetSpot == true) {
+                            StatusPill(
+                                text = stringResource(R.string.stations_last_grind_sweet_spot),
+                                containerColor = GoldContainer,
+                                contentColor = GoldSweetSpot,
+                                icon = Icons.Rounded.PushPin
+                            )
+                        }
+                    }
+
+                    if (lastLog != null) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            Text(
+                                text = DialInEngine.formatNumber(lastLog.grindSetting),
+                                style = DialInMonoStyle.copy(
+                                    fontSize = 32.sp,
+                                    lineHeight = 34.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = CremaText,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .alignByBaseline()
+                                    .testTag("station_last_grind_value_${station.id}")
+                            )
+                            Text(
+                                text = unitLabel,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                color = CopperLight,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .alignByBaseline()
+                                    .padding(bottom = 2.dp)
+                            )
+                        }
+
+                        val metaText = remember(lastBeanName, lastLog.brewerName, lastLog.createdAt) {
+                            val timeText = lastLog.createdAt?.toDate()?.time?.let {
+                                DialInEngine.formatTimestamp(it)
+                            }.orEmpty()
+                            listOf(
+                                lastBeanName.orEmpty().trim(),
+                                lastLog.brewerName.trim(),
+                                timeText
+                            ).filter { it.isNotEmpty() }.joinToString(" · ")
+                        }
+                        if (metaText.isNotEmpty()) {
+                            Text(
+                                text = metaText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FoamSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.stations_last_grind_empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FoamSecondary,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.stations_last_grind_empty_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedUmber
+                        )
+                    }
+                }
+
+                GrinderDialGauge(
+                    fraction = dialFraction,
+                    modifier = Modifier.size(64.dp)
+                )
+            }
+
+            if (lastLog != null) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = EspressoBorderSubtle
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val shotSummary = remember(lastLog.doseG, lastLog.yieldG, lastLog.timeSeconds) {
+                        val dose = DialInEngine.formatNumber(lastLog.doseG)
+                        val yield = DialInEngine.formatNumber(lastLog.yieldG)
+                        val ratio = DialInEngine.formatRatio(lastLog.ratio())
+                        val duration = DialInEngine.formatDuration(lastLog.timeSeconds)
+                        "${dose}g → ${yield}g · $ratio · $duration"
+                    }
+                    Text(
+                        text = shotSummary,
+                        style = DialInMonoStyle.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = FoamSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (lastLog.rating > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = GoldSweetSpot,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.stations_last_grind_rating_fmt, lastLog.rating),
+                                style = DialInMonoStyle.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = CremaText
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GrinderDialGauge(
+    fraction: Float?,
+    modifier: Modifier = Modifier
+) {
+    val hasValue = fraction != null
+    val activeFraction = (fraction ?: 0f).coerceIn(0f, 1f)
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val side = minOf(size.width, size.height)
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerRadius = side * 0.48f
+            val arcRadius = side * 0.37f
+            val innerDiscRadius = side * 0.25f
+
+            val startAngleDeg = 135f
+            val sweepTotalDeg = 270f
+            val activeSweepDeg = sweepTotalDeg * activeFraction
+            val indicatorAngleDeg = startAngleDeg + activeSweepDeg
+
+            // Machined espresso collar backing disc
+            drawCircle(
+                color = EspressoObsidian,
+                radius = outerRadius,
+                center = center
+            )
+            drawCircle(
+                color = if (hasValue) CopperPrimary.copy(alpha = 0.28f) else EspressoBorder,
+                radius = outerRadius,
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
+
+            // 19 precision calibration ticks along the 270° collar arc
+            val tickCount = 19
+            for (i in 0 until tickCount) {
+                val t = i.toFloat() / (tickCount - 1)
+                val angleRad = ((startAngleDeg + sweepTotalDeg * t) * PI / 180.0).toFloat()
+                val isMajor = i % 3 == 0
+                val rOuter = outerRadius - 2.dp.toPx()
+                val rInner = rOuter - (if (isMajor) 4.5.dp.toPx() else 2.5.dp.toPx())
+                val tickPassed = hasValue && t <= activeFraction + 0.001f
+                drawLine(
+                    color = when {
+                        tickPassed -> CopperLight.copy(alpha = if (isMajor) 0.95f else 0.7f)
+                        isMajor -> EspressoBorder
+                        else -> EspressoBorderSubtle
+                    },
+                    start = Offset(
+                        center.x + cos(angleRad) * rInner,
+                        center.y + sin(angleRad) * rInner
+                    ),
+                    end = Offset(
+                        center.x + cos(angleRad) * rOuter,
+                        center.y + sin(angleRad) * rOuter
+                    ),
+                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Track arc
+            val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
+            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+            drawArc(
+                color = EspressoBorderSubtle,
+                startAngle = startAngleDeg,
+                sweepAngle = sweepTotalDeg,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Active copper sweep arc
+            if (hasValue) {
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        0.0f to CopperPrimary,
+                        0.5f to CopperLight,
+                        1.0f to CopperPrimary
+                    ),
+                    startAngle = startAngleDeg,
+                    sweepAngle = activeSweepDeg.coerceAtLeast(3f),
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                val needleRad = (indicatorAngleDeg * PI / 180.0).toFloat()
+                val tip = Offset(
+                    center.x + cos(needleRad) * arcRadius,
+                    center.y + sin(needleRad) * arcRadius
+                )
+                val tail = Offset(
+                    center.x + cos(needleRad) * (innerDiscRadius * 0.65f),
+                    center.y + sin(needleRad) * (innerDiscRadius * 0.65f)
+                )
+                drawLine(
+                    color = CopperLight,
+                    start = tail,
+                    end = tip,
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawCircle(
+                    color = CopperLight,
+                    radius = 2.6.dp.toPx(),
+                    center = tip
+                )
+            }
+
+            // Center burr axle cap
+            drawCircle(
+                color = EspressoElevated,
+                radius = innerDiscRadius * 0.62f,
+                center = center
+            )
+            drawCircle(
+                color = if (hasValue) CopperLight.copy(alpha = 0.85f) else EspressoBorder,
+                radius = innerDiscRadius * 0.25f,
+                center = center
+            )
         }
     }
 }

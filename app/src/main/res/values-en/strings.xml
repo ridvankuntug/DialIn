@@ -284,6 +284,12 @@
     <string name="stations_maintenance_not_required">No maintenance needed</string>
     <string name="stations_maintenance_tracking_off">Tracking off</string>
     <string name="stations_form_threshold_hint_zero">0 = Tracking off (e.g. V60, Chemex)</string>
+    <string name="stations_last_grind_label">LAST GRIND SETTING</string>
+    <string name="stations_last_grind_empty_title">No brews yet</string>
+    <string name="stations_last_grind_empty_desc">The latest grinder setting will appear here after your first brew on this station.</string>
+    <string name="stations_last_grind_sweet_spot">Sweet Spot</string>
+    <string name="stations_last_grind_rating_fmt">%1$d/5</string>
+    <string name="stations_dropdown_grind_fmt">%1$s %2$s</string>
     <string name="maint_notif_channel_name">Station Maintenance Alerts</string>
     <string name="maint_notif_channel_desc">Notifies when group, descaling, or grinder cleaning thresholds are reached.</string>
     <string name="maint_notif_title">%1$s · Maintenance Due</string>
@@ -636,4 +642,41 @@
     <string name="feedback_meta_note">App version (v%1$s) and device model (%2$s) are included with your report.</string>
     <string name="feedback_send_action">Send</string>
     <string name="feedback_sent_success">Feedback sent, thank you!</string>
+
+    <!-- Shared Brew Links & Import -->
+    <string name="share_recipe_link_prefix">Open in DialIn</string>
+    <string name="history_shared_badge">Shared</string>
+    <string name="share_manage_title">Shared Recipe</string>
+    <string name="share_manage_desc">This brew can be viewed via an active share link.</string>
+    <string name="share_manage_link_label">Share Link</string>
+    <string name="share_manage_copy">Copy Link</string>
+    <string name="share_manage_copied">Share link copied.</string>
+    <string name="share_manage_share_again">Share (WhatsApp, etc.)</string>
+    <string name="share_manage_unshare">Stop Sharing</string>
+    <string name="share_unshared_success">Recipe sharing stopped.</string>
+    <string name="shared_brew_preview_title">Shared Recipe</string>
+    <string name="shared_brew_author_subtitle">Shared by %1$s</string>
+    <string name="shared_brew_loading">Loading shared recipe…</string>
+    <string name="shared_brew_not_found_title">Recipe Not Found</string>
+    <string name="shared_brew_not_found_desc">This share link may have been removed or is invalid.</string>
+    <string name="shared_brew_error_desc">Could not load the shared recipe.</string>
+    <string name="shared_brew_reference_title">Sender Reference Details (Read-Only)</string>
+    <string name="shared_brew_reference_disclaimer">This equipment and bean info is not added to your home; it is shown only as a reference for your own bar.</string>
+    <string name="shared_brew_ref_bean">Bean</string>
+    <string name="shared_brew_ref_station">Equipment</string>
+    <string name="shared_brew_import_target_title">Match on Your Own Bar</string>
+    <string name="shared_brew_select_station">Your Station</string>
+    <string name="shared_brew_select_bean">Your Bean</string>
+    <string name="shared_brew_no_station_hint">Add a station to your home first to import this recipe.</string>
+    <string name="shared_brew_no_bean_hint">Add a bean to your home first to import this recipe.</string>
+    <string name="shared_brew_grinder_mismatch_warning">Sender\'s grind setting (%1$s · %2$s) may differ from your selected station (%3$s); adjust to your own grinder after importing.</string>
+    <string name="shared_brew_ask_include_note">Include sender\'s equipment reference and notes in my brew notes</string>
+    <string name="shared_brew_import_cta">Transfer to Brew Form</string>
+    <string name="shared_brew_import_note_header">[Reference · %1$s]</string>
+    <string name="shared_brew_import_note_bean">Bean: %1$s</string>
+    <string name="shared_brew_import_note_gear">Equipment: %1$s · %2$s</string>
+    <string name="shared_brew_import_note_grind_only">Grind ref: %1$s</string>
+    <string name="shared_brew_imported_msg">Recipe transferred to brew form.</string>
+    <string name="auth_pending_shared_brew_banner">Sign in with Google to view the shared brew recipe.</string>
+    <string name="shared_brew_gate_hint">Join or create a coffee home first; the shared recipe will open automatically.</string>
 </resources>

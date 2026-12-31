@@ -295,6 +295,10 @@ data class BrewLog(
     @get:PropertyName("isPinnedSweetSpot")
     @PropertyName("isPinnedSweetSpot")
     val isPinnedSweetSpot: Boolean = false,
+    @get:PropertyName("isShared")
+    @PropertyName("isShared")
+    val isShared: Boolean = false,
+    val shareId: String = "",
     val doseG: Double = 18.0,
     val yieldG: Double = 36.0,
     val timeSeconds: Int = 28,
@@ -324,6 +328,48 @@ data class BrewLog(
     fun hasAnyGrindPhoto(): Boolean = grindPhotoId.isNotBlank() || grindPhotoData.isNotBlank()
     fun actualNotesEnum(): List<TastingNote> =
         tastingNotes.mapNotNull { TastingNote.fromKey(it) }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SharedBrew(
+    @DocumentId val id: String = "",
+    val shareId: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val sourceLogId: String = "",
+    val beanName: String = "",
+    val beanRoaster: String = "",
+    val beanOriginSummary: String = "",
+    val method: String = BrewMethod.ESPRESSO.wireValue,
+    val machineName: String = "",
+    val grinderName: String = "",
+    val grindUnit: String = GrindUnit.CLICK.wireValue,
+    val doseG: Double = 18.0,
+    val yieldG: Double = 36.0,
+    val timeSeconds: Int = 28,
+    val grindSetting: Double = 10.0,
+    val waterTempC: Double? = null,
+    val waterProfile: String = "",
+    val equipmentDetail: String = "",
+    val tdsPercent: Double? = null,
+    val tastingNotes: List<String> = emptyList(),
+    val rating: Int = 3,
+    val notes: String = "",
+    @get:PropertyName("isPinnedSweetSpot")
+    @PropertyName("isPinnedSweetSpot")
+    val isPinnedSweetSpot: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun methodEnum(): BrewMethod = BrewMethod.fromWire(method)
+    fun grindUnitEnum(): GrindUnit = GrindUnit.fromWire(grindUnit)
+    fun ratio(): Double = if (doseG > 0.0) yieldG / doseG else 0.0
+    fun extractionYieldPercent(): Double? {
+        val tds = tdsPercent ?: return null
+        if (doseG <= 0.0 || yieldG <= 0.0 || tds <= 0.0) return null
+        return kotlin.math.round(((yieldG * tds) / doseG) * 100.0) / 100.0
+    }
 }
 
 object PhotoRequestStatus {

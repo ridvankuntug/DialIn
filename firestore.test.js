@@ -912,3 +912,147 @@ test("Co-admins, feedback inbox, telemetry, audit logs, and admin edits/invite r
   await assertSucceeds(adminDb.collection("admins").doc("co_admin_99").delete());
   await assertFails(coAdminDb.collection("appFeedback").get());
 });
+
+test("SharedBrew snapshots support unlisted get-by-ID, author-only writes, and brewLog share toggling", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid_01", {
+    email: "RidvanKuntug@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = pastTs(3000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await seedHousehold(db, true);
+    await db.collection("households").doc(HOUSE_ID).collection("stations").doc("st_1").set({
+      name: "V60",
+      method: "FILTER",
+      machineName: "V60",
+      grinderName: "C40",
+      grindUnit: "click",
+      shotCount: 0,
+      maintenanceThreshold: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("households").doc(HOUSE_ID).collection("beans").doc("bn_1").set({
+      name: "Etiyopya",
+      roaster: "Kavurucu",
+      method: "FILTER",
+      roastDate: "2026-12-10",
+      initialWeightG: 250,
+      remainingWeightG: 235,
+      degassingDays: 4,
+      expectedTastingNotes: ["fruity"],
+      restockCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_owner").set({
+      userId: OWNER_UID,
+      brewerName: "Barista A",
+      beanId: "bn_1",
+      stationId: "st_1",
+      isPinnedSweetSpot: false,
+      isShared: false,
+      shareId: "",
+      doseG: 15,
+      yieldG: 240,
+      timeSeconds: 165,
+      grindSetting: 24,
+      tastingNotes: ["balanced"],
+      rating: 5,
+      notes: "Çiçeksi",
+      recommendationKey: "rec_filter_sweet_spot",
+      recommendation: "Harika",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const shareId = "K7M4P2Q8X3";
+  const shareDocRef = ownerDb.collection("sharedBrews").doc(shareId);
+  const validSharedPayload = {
+    shareId,
+    authorUid: OWNER_UID,
+    authorName: "Barista A",
+    sourceLogId: "lg_owner",
+    beanName: "Etiyopya",
+    beanRoaster: "Kavurucu",
+    beanOriginSummary: "Yirgacheffe",
+    method: "FILTER",
+    machineName: "V60",
+    grinderName: "C40",
+    grindUnit: "click",
+    doseG: 15.0,
+    yieldG: 240.0,
+    timeSeconds: 165,
+    grindSetting: 24.0,
+    waterTempC: 93.0,
+    waterProfile: "60 ppm",
+    equipmentDetail: "V60-02",
+    tdsPercent: 1.35,
+    tastingNotes: ["balanced"],
+    rating: 5,
+    notes: "Çiçeksi",
+    isPinnedSweetSpot: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Author creates sharedBrew snapshot and marks brewLog shared
+  const publishBatch = ownerDb.batch();
+  publishBatch.set(shareDocRef, validSharedPayload);
+  publishBatch.update(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_owner"),
+    { isShared: true, shareId, updatedAt: pastTs(1500) }
+  );
+  await assertSucceeds(publishBatch.commit());
+
+  // Unauthenticated cannot read or write sharedBrews
+  await assertFails(unauthDb.collection("sharedBrews").doc(shareId).get());
+
+  // Any signed-in user (even outsider from another household) can get single doc by ID
+  await assertSucceeds(outsiderDb.collection("sharedBrews").doc(shareId).get());
+  await assertSucceeds(memberDb.collection("sharedBrews").doc(shareId).get());
+
+  // Enumeration (list) is denied for non-admins, allowed for verified admin
+  await assertFails(outsiderDb.collection("sharedBrews").get());
+  await assertFails(ownerDb.collection("sharedBrews").get());
+  await assertSucceeds(adminDb.collection("sharedBrews").get());
+
+  // Another member CANNOT modify owner's brewLog isShared/shareId or sharedBrews doc
+  await assertFails(
+    memberDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_owner").update({
+      isShared: false,
+      shareId: "",
+      updatedAt: pastTs(1000),
+    })
+  );
+  await assertFails(
+    outsiderDb.collection("sharedBrews").doc(shareId).update({
+      notes: "hacked",
+      updatedAt: pastTs(1000),
+    })
+  );
+  await assertFails(outsiderDb.collection("sharedBrews").doc(shareId).delete());
+
+  // Author can update and unshare (delete snapshot + clear brewLog flags)
+  await assertSucceeds(
+    shareDocRef.update({
+      notes: "Güncellenmiş tarif notu",
+      updatedAt: pastTs(800),
+    })
+  );
+  const unshareBatch = ownerDb.batch();
+  unshareBatch.delete(shareDocRef);
+  unshareBatch.update(
+    ownerDb.collection("households").doc(HOUSE_ID).collection("brewLogs").doc("lg_owner"),
+    { isShared: false, shareId: "", updatedAt: pastTs(400) }
+  );
+  await assertSucceeds(unshareBatch.commit());
+});
+

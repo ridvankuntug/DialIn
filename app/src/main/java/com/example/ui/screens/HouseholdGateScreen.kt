@@ -87,6 +87,7 @@ fun HouseholdGateScreen(
     currentUserId: String,
     myHouseholdsState: UiState<List<Household>>,
     pendingInviteCode: String?,
+    pendingSharedBrewId: String? = null,
     pendingCreation: PendingHouseholdCreation?,
     busyAction: BusyAction,
     onCreateHousehold: (String) -> Unit,
@@ -439,6 +440,32 @@ fun HouseholdGateScreen(
                         )
                         Text(
                             text = stringResource(R.string.gate_pending_link_detected, pendingInviteCode),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CopperLight
+                        )
+                    }
+                }
+            } else if (!pendingSharedBrewId.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CopperContainer,
+                    border = BorderStroke(1.dp, GoldSweetSpot.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = GoldSweetSpot,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.shared_brew_gate_hint),
                             style = MaterialTheme.typography.labelLarge,
                             color = CopperLight
                         )

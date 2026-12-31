@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -96,18 +98,25 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.ByokKeyStore
 import com.example.data.AdminRepository
+import com.example.data.BrewShareLinkHelper
+import com.example.data.DialInEngine
 import com.example.data.DialInRepository
 import com.example.data.InviteLinkHelper
 import com.example.data.LocalPhotoStore
 import com.example.data.SelectionPreferences
 import com.example.data.model.AdminAccess
+import com.example.data.model.Bean
+import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
 import com.example.data.model.UiState
 import com.example.data.signOutFromApp
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.BrewShareManagementDialog
 import com.example.ui.components.DialInPhotoEnv
 import com.example.ui.components.LocalDialInPhotoEnv
+import com.example.ui.components.RecipeShareHelper
+import com.example.ui.components.SharedBrewPreviewSheet
 import com.example.ui.screens.AdminPanelDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BeansScreen
@@ -141,6 +150,7 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
 
     private var pendingInviteCode by mutableStateOf<String?>(null)
+    private var pendingSharedBrewId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,12 +159,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         extractInviteCode(intent)?.let { pendingInviteCode = it }
+        extractSharedBrewId(intent)?.let { pendingSharedBrewId = it }
 
         setContent {
             DialInTheme {
                 DialInRoot(
                     pendingInviteCode = pendingInviteCode,
-                    onConsumePendingInvite = { pendingInviteCode = null }
+                    onConsumePendingInvite = { pendingInviteCode = null },
+                    pendingSharedBrewId = pendingSharedBrewId,
+                    onConsumePendingSharedBrew = { pendingSharedBrewId = null }
                 )
             }
         }
@@ -164,16 +177,22 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractInviteCode(intent)?.let { pendingInviteCode = it }
+        extractSharedBrewId(intent)?.let { pendingSharedBrewId = it }
     }
 
     private fun extractInviteCode(intent: Intent?): String? =
         InviteLinkHelper.extractCodeFromUri(intent?.data)
+
+    private fun extractSharedBrewId(intent: Intent?): String? =
+        BrewShareLinkHelper.extractShareIdFromUri(intent?.data)
 }
 
 @Composable
 private fun DialInRoot(
     pendingInviteCode: String?,
-    onConsumePendingInvite: () -> Unit
+    onConsumePendingInvite: () -> Unit,
+    pendingSharedBrewId: String?,
+    onConsumePendingSharedBrew: () -> Unit
 ) {
     val context = LocalContext.current
     val updateVm: AppUpdateViewModel = viewModel()
@@ -197,6 +216,7 @@ private fun DialInRoot(
     if (currentUser == null) {
         AuthScreen(
             pendingInviteCode = pendingInviteCode,
+            pendingSharedBrewId = pendingSharedBrewId,
             onAuthSuccess = { currentUser = Firebase.auth.currentUser }
         )
     } else {
@@ -206,6 +226,8 @@ private fun DialInRoot(
                 currentUserId = uid,
                 pendingInviteCode = pendingInviteCode,
                 onConsumePendingInvite = onConsumePendingInvite,
+                pendingSharedBrewId = pendingSharedBrewId,
+                onConsumePendingSharedBrew = onConsumePendingSharedBrew,
                 updateVm = updateVm,
                 updateState = updateState
             )
@@ -228,6 +250,8 @@ private fun AuthenticatedApp(
     currentUserId: String,
     pendingInviteCode: String?,
     onConsumePendingInvite: () -> Unit,
+    pendingSharedBrewId: String?,
+    onConsumePendingSharedBrew: () -> Unit,
     updateVm: AppUpdateViewModel,
     updateState: AppUpdateState
 ) {
@@ -301,11 +325,13 @@ private fun AuthenticatedApp(
     val pendingCreation by vm.pendingCreation.collectAsStateWithLifecycle()
     val lastSavedFeedback by vm.lastSavedFeedback.collectAsStateWithLifecycle()
     val preloadedRecipe by vm.preloadedRecipe.collectAsStateWithLifecycle()
+    val sharedBrewPreviewState by vm.sharedBrewPreviewState.collectAsStateWithLifecycle()
     val aiSettingsState by aiVm.settingsState.collectAsStateWithLifecycle()
     val isScanningLabel by aiVm.isScanningLabel.collectAsStateWithLifecycle()
     val isParsingBrewText by aiVm.isParsingBrewText.collectAsStateWithLifecycle()
     val isSuggestingStarter by aiVm.isSuggestingStarter.collectAsStateWithLifecycle()
     val aiCoachState by aiVm.coachState.collectAsStateWithLifecycle()
+    var managingSharedLog by remember { mutableStateOf<Triple<BrewLog, Bean?, BrewStation?>?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -334,7 +360,24 @@ private fun AuthenticatedApp(
     val profile = (profileState as? UiState.Success)?.data
     val household = (householdState as? UiState.Success)?.data ?: optimisticHousehold
 
-    // Deep-link switch confirmation if already inside a household
+    LaunchedEffect(pendingSharedBrewId, household?.id) {
+        if (household != null && !pendingSharedBrewId.isNullOrBlank()) {
+            vm.loadSharedBrew(pendingSharedBrewId)
+            onConsumePendingSharedBrew()
+        }
+    }
+
+    val handleShareLog: (BrewLog, Bean?, BrewStation?) -> Unit = { log, bean, station ->
+        if (log.isShared && log.shareId.isNotBlank() && log.userId == currentUserId) {
+            managingSharedLog = Triple(log, bean, station)
+        } else {
+            vm.shareBrewLog(context, log, bean, station) { shareUrl, _ ->
+                RecipeShareHelper.shareRecipe(context, bean, station, log, shareUrl)
+            }
+        }
+    }
+
+    // Deep-link switch confirmation if already inside another household
     var deepLinkSwitchConfirm by remember(pendingInviteCode, household?.id) {
         mutableStateOf(
             if (household != null && !pendingInviteCode.isNullOrBlank() && pendingInviteCode != household.inviteCode) {
@@ -381,6 +424,7 @@ private fun AuthenticatedApp(
                     currentUserId = currentUserId,
                     myHouseholdsState = myHouseholdsState,
                     pendingInviteCode = pendingInviteCode,
+                    pendingSharedBrewId = pendingSharedBrewId,
                     pendingCreation = pendingCreation,
                     busyAction = busyAction,
                     onCreateHousehold = { vm.createHousehold(context, it) },
@@ -458,6 +502,7 @@ private fun AuthenticatedApp(
                             DialInTopBar(
                                 householdName = household.name,
                                 stations = stations,
+                                brewLogs = brewLogs,
                                 activeStation = activeStation,
                                 showStationSelector = showTopStationSelector,
                                 onSelectStation = { vm.selectActiveStation(it) },
@@ -667,6 +712,7 @@ private fun AuthenticatedApp(
                                                 aiVm.askBrewCoach(context, bn, st, bnLogs)
                                             },
                                             onClearCoach = { aiVm.clearCoachState() },
+                                            onShareLog = handleShareLog,
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
@@ -721,6 +767,7 @@ private fun AuthenticatedApp(
                                             },
                                             onClearCoach = { aiVm.clearCoachState() },
                                             onBrewBean = { bean -> vm.startBrewForBean(bean) },
+                                            onShareSweetSpot = { log, bean, st -> handleShareLog(log, bean, st) },
                                             onShowMessage = { vm.emitMessage(it) }
                                         )
                                     }
@@ -731,6 +778,7 @@ private fun AuthenticatedApp(
                                         is UiState.Success -> StationsScreen(
                                             stations = stations,
                                             beans = beans,
+                                            brewLogs = brewLogs,
                                             activeStationId = activeStation?.id,
                                             onResetMaintenance = { stationId, type ->
                                                 vm.resetMaintenance(context, stationId, type)
@@ -935,12 +983,69 @@ private fun AuthenticatedApp(
             }
         )
     }
+
+    managingSharedLog?.let { (targetLog, bean, station) ->
+        val currentLogs = (logsState as? UiState.Success)?.data.orEmpty()
+        val liveLog = currentLogs.firstOrNull { it.id == targetLog.id } ?: targetLog
+        val shareUrl = BrewShareLinkHelper.buildShareUrl(liveLog.shareId)
+        BrewShareManagementDialog(
+            log = liveLog,
+            bean = bean,
+            station = station,
+            shareUrl = shareUrl,
+            isBusy = isBusy,
+            onShareAgain = {
+                RecipeShareHelper.shareRecipe(context, bean, station, liveLog, shareUrl)
+            },
+            onCopyLink = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("DialIn", shareUrl))
+                vm.emitMessage(context.getString(R.string.share_manage_copied))
+            },
+            onUnshare = {
+                vm.unshareBrewLog(context, liveLog) {
+                    managingSharedLog = null
+                }
+            },
+            onDismiss = { managingSharedLog = null }
+        )
+    }
+
+    val currentStations = (stationsState as? UiState.Success)?.data.orEmpty()
+    val currentBeans = (beansState as? UiState.Success)?.data.orEmpty()
+    SharedBrewPreviewSheet(
+        previewState = sharedBrewPreviewState,
+        stations = currentStations,
+        beans = currentBeans,
+        activeStationId = activeStationId,
+        selectedBeanId = selectedBeanId,
+        onRetry = { shareId -> vm.loadSharedBrew(shareId) },
+        onDismiss = { vm.dismissSharedBrewPreview() },
+        onGoToStations = {
+            vm.dismissSharedBrewPreview()
+            vm.selectTab(MainTab.STATIONS)
+        },
+        onGoToBeans = {
+            vm.dismissSharedBrewPreview()
+            vm.selectTab(MainTab.BEANS)
+        },
+        onImport = { shared, targetStation, targetBean, includeReferenceNote ->
+            vm.importSharedBrewToForm(
+                context = context,
+                sharedBrew = shared,
+                targetStation = targetStation,
+                targetBean = targetBean,
+                includeReferenceNote = includeReferenceNote
+            )
+        }
+    )
 }
 
 @Composable
 private fun DialInTopBar(
     householdName: String,
     stations: List<BrewStation>,
+    brewLogs: List<BrewLog>,
     activeStation: BrewStation?,
     showStationSelector: Boolean,
     onSelectStation: (String) -> Unit,
@@ -1044,8 +1149,21 @@ private fun DialInTopBar(
                                                 st.needsMaintenance() -> stringResource(R.string.stations_maintenance_due)
                                                 else -> stringResource(R.string.stations_maintenance_tracking_off)
                                             }
+                                            val lastLog = DialInEngine.latestLogForStation(st.id, brewLogs)
+                                            val grindPart = lastLog?.let {
+                                                stringResource(
+                                                    R.string.stations_dropdown_grind_fmt,
+                                                    DialInEngine.formatNumber(it.grindSetting),
+                                                    stringResource(st.grindUnitEnum().labelRes)
+                                                )
+                                            }
+                                            val subtitle = listOfNotNull(
+                                                stringResource(st.methodEnum().labelRes),
+                                                grindPart,
+                                                statusSuffix
+                                            ).joinToString(" · ")
                                             Text(
-                                                text = "${stringResource(st.methodEnum().labelRes)} · $statusSuffix",
+                                                text = subtitle,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (st.needsMaintenance()) TerracottaWarn else MaterialTheme.colorScheme.onSurfaceVariant
                                             )

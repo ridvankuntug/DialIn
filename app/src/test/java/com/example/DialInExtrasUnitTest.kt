@@ -238,4 +238,28 @@ class DialInExtrasUnitTest {
             normalizedEn
         )
     }
+
+    @Test
+    fun latestLogForStation_andGrinderDialFraction_selectNewestPerStationAndClampRanges() {
+        val now = 1_750_000_000_000L
+        val older = BrewLog(id = "l1", stationId = "st_a", grindSetting = 11.5, createdAt = Timestamp(Date(now - 10_000L)))
+        val newest = BrewLog(id = "l2", stationId = "st_a", grindSetting = 12.0, createdAt = Timestamp(Date(now)))
+        val otherStation = BrewLog(id = "l3", stationId = "st_b", grindSetting = 28.0, createdAt = Timestamp(Date(now + 5_000L)))
+        val noTimestamp = BrewLog(id = "l4", stationId = "st_a", grindSetting = 9.0, createdAt = null)
+
+        val picked = com.example.data.DialInEngine.latestLogForStation("st_a", listOf(older, otherStation, noTimestamp, newest))
+        assertEquals("l2", picked?.id)
+        assertEquals(12.0, picked?.grindSetting ?: -1.0, 0.001)
+        assertNull(com.example.data.DialInEngine.latestLogForStation("st_missing", listOf(older, otherStation)))
+        assertNull(com.example.data.DialInEngine.latestLogForStation("", listOf(older)))
+
+        // Dial fractions across units and bounds
+        assertEquals(0.5f, com.example.data.DialInEngine.grinderDialFraction(30.0, com.example.data.model.GrindUnit.CLICK), 0.001f)
+        assertEquals(0.5f, com.example.data.DialInEngine.grinderDialFraction(20.0, com.example.data.model.GrindUnit.STEP), 0.001f)
+        assertEquals(0.5f, com.example.data.DialInEngine.grinderDialFraction(10.0, com.example.data.model.GrindUnit.NUMBER), 0.001f)
+        assertEquals(0.5f, com.example.data.DialInEngine.grinderDialFraction(800.0, com.example.data.model.GrindUnit.MICRON), 0.001f)
+        assertEquals(0f, com.example.data.DialInEngine.grinderDialFraction(0.0, com.example.data.model.GrindUnit.CLICK), 0.001f)
+        assertEquals(1f, com.example.data.DialInEngine.grinderDialFraction(5000.0, com.example.data.model.GrindUnit.MICRON), 0.001f)
+    }
 }
+

@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
+import com.example.data.model.GrindUnit
 import com.example.data.model.TastingNote
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -265,6 +266,31 @@ object DialInEngine {
 
     fun formatDateShort(tsMillis: Long): String =
         SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(tsMillis))
+
+    /**
+     * Returns the most recent brew log recorded on the given station.
+     * Ties and null timestamps preserve the original list order (DESC stream order).
+     */
+    fun latestLogForStation(stationId: String, logs: List<BrewLog>): BrewLog? {
+        if (stationId.isBlank()) return null
+        return logs
+            .filter { it.stationId == stationId }
+            .maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MIN_VALUE }
+    }
+
+    /**
+     * Maps a grinder setting onto a 0..1 dial sweep position scaled to practical ranges per unit.
+     */
+    fun grinderDialFraction(grindSetting: Double, unit: GrindUnit): Float {
+        if (grindSetting <= 0.0) return 0f
+        val fraction = when (unit) {
+            GrindUnit.CLICK -> grindSetting / 60.0
+            GrindUnit.STEP -> grindSetting / 40.0
+            GrindUnit.NUMBER -> grindSetting / 20.0
+            GrindUnit.MICRON -> (grindSetting - 100.0) / 1400.0
+        }
+        return fraction.coerceIn(0.0, 1.0).toFloat()
+    }
 
     /**
      * Generates concise Turkish cause-and-effect summaries comparing consecutive brews

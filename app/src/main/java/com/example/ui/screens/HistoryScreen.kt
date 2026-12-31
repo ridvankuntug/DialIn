@@ -61,7 +61,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +76,6 @@ import com.example.data.model.GrindUnit
 import com.example.data.model.HouseholdMember
 import com.example.ui.components.EmptyActionCard
 import com.example.ui.components.MemberAvatar
-import com.example.ui.components.RecipeShareHelper
 import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -129,6 +127,7 @@ fun HistoryScreen(
         clearTds: Boolean
     ) -> Unit,
     onDeleteLog: (log: BrewLog, restoreStock: Boolean) -> Unit,
+    onShareLog: (log: BrewLog, bean: Bean?, station: BrewStation?) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
     showHeader: Boolean = true
 ) {
@@ -494,6 +493,7 @@ fun HistoryScreen(
                     isOwner = isOwner,
                     onTogglePin = { onToggleSweetSpot(log.beanId, log.id, !log.isPinnedSweetSpot) },
                     onUseRecipe = { onUseRecipe(log) },
+                    onShare = { onShareLog(log, bean, station) },
                     onEdit = { editingLogId = log.id },
                     onDelete = { deletingLogId = log.id }
                 )
@@ -590,10 +590,10 @@ private fun HistoryLogCard(
     isOwner: Boolean,
     onTogglePin: () -> Unit,
     onUseRecipe: () -> Unit,
+    onShare: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val context = LocalContext.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -641,6 +641,13 @@ private fun HistoryLogCard(
                                     text = stringResource(R.string.history_owner_badge),
                                     containerColor = CopperContainer,
                                     contentColor = CopperLight
+                                )
+                            }
+                            if (log.isShared && log.shareId.isNotBlank()) {
+                                StatusPill(
+                                    text = stringResource(R.string.history_shared_badge),
+                                    containerColor = SageContainer,
+                                    contentColor = SageReady
                                 )
                             }
                         }
@@ -843,7 +850,7 @@ private fun HistoryLogCard(
                         )
                     }
                     IconButton(
-                        onClick = { RecipeShareHelper.shareRecipe(context, bean, station, log) },
+                        onClick = onShare,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("share_log_${log.id}")
@@ -851,7 +858,7 @@ private fun HistoryLogCard(
                         Icon(
                             Icons.Rounded.Share,
                             contentDescription = stringResource(R.string.action_share),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (log.isShared && log.shareId.isNotBlank()) SageReady else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }

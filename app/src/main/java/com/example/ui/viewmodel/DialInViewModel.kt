@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.BlockedMemberException
+import com.example.data.BrewShareLinkHelper
 import com.example.data.DialInEngine
 import com.example.data.DialInRepository
 import com.example.data.DialInResult
@@ -25,6 +26,7 @@ import com.example.data.model.HouseholdDevice
 import com.example.data.model.HouseholdMember
 import com.example.data.model.PhotoRelayDoc
 import com.example.data.model.PhotoRequestDoc
+import com.example.data.model.SharedBrew
 import com.example.data.model.TastingNote
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
@@ -77,8 +79,20 @@ data class PreloadedBrewRecipe(
     val timeSeconds: Int,
     val grindSetting: Double,
     val waterTempC: Double?,
+    val waterProfile: String? = null,
+    val equipmentDetail: String? = null,
+    val tdsPercent: Double? = null,
+    val notes: String? = null,
     val nonce: Long = System.nanoTime()
 )
+
+sealed interface SharedBrewPreviewUiState {
+    data object Idle : SharedBrewPreviewUiState
+    data class Loading(val shareId: String) : SharedBrewPreviewUiState
+    data class Loaded(val sharedBrew: SharedBrew) : SharedBrewPreviewUiState
+    data class NotFound(val shareId: String) : SharedBrewPreviewUiState
+    data class Error(val shareId: String, val message: String) : SharedBrewPreviewUiState
+}
 
 data class PendingHouseholdCreation(
     val name: String,
@@ -106,7 +120,9 @@ enum class BusyAction {
     DELETING_BEAN,
     SAVING_BREW,
     UPDATING_BREW,
-    DELETING_BREW
+    DELETING_BREW,
+    SHARING_BREW,
+    UNSHARING_BREW
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -164,6 +180,9 @@ class DialInViewModel(
 
     private val _preloadedRecipe = MutableStateFlow<PreloadedBrewRecipe?>(null)
     val preloadedRecipe: StateFlow<PreloadedBrewRecipe?> = _preloadedRecipe.asStateFlow()
+
+    private val _sharedBrewPreviewState = MutableStateFlow<SharedBrewPreviewUiState>(SharedBrewPreviewUiState.Idle)
+    val sharedBrewPreviewState: StateFlow<SharedBrewPreviewUiState> = _sharedBrewPreviewState.asStateFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -1135,9 +1154,164 @@ class DialInViewModel(
                         localPhotoStore?.deletePhoto(log.grindPhotoId)
                     }
                 }
+                if (log.isShared && log.shareId.isNotBlank() && log.userId == userId) {
+                    val bean = (beansState.value as? UiState.Success)?.data?.firstOrNull { it.id == log.beanId }
+                    val station = (stationsState.value as? UiState.Success)?.data?.firstOrNull { it.id == log.stationId }
+                    val updatedLog = log.copy(
+                        doseG = doseG,
+                        yieldG = yieldG,
+                        timeSeconds = timeSeconds,
+                        grindSetting = grindSetting,
+                        waterTempC = if (clearWaterTemp) null else waterTempC,
+                        waterProfile = waterProfile,
+                        equipmentDetail = equipmentDetail,
+                        tdsPercent = if (clearTds) null else tdsPercent,
+                        tastingNotes = tastingNotes,
+                        rating = rating,
+                        notes = notes
+                    )
+                    repository.publishSharedBrew(hid, updatedLog, bean, station, log.shareId)
+                }
                 onSuccess()
             }.onFailure { emitMessage(context.getString(R.string.error_generic)) }
         }
+    }
+
+    fun shareBrewLog(
+        context: Context,
+        log: BrewLog,
+        bean: Bean?,
+        station: BrewStation?,
+        onReady: (shareUrl: String, shareId: String) -> Unit
+    ) {
+        val hid = effectiveHouseholdId.value ?: return
+        val targetShareId = if (log.isShared && log.shareId.isNotBlank() && log.userId == userId) {
+            log.shareId
+        } else {
+            BrewShareLinkHelper.generateShareId()
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.SHARING_BREW
+            val res = repository.publishSharedBrew(
+                householdId = hid,
+                log = log,
+                bean = bean,
+                station = station,
+                shareId = targetShareId
+            )
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess { savedShareId ->
+                val url = BrewShareLinkHelper.buildShareUrl(savedShareId)
+                onReady(url, savedShareId)
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun unshareBrewLog(context: Context, log: BrewLog, onSuccess: () -> Unit = {}) {
+        val hid = effectiveHouseholdId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyAction.value = BusyAction.UNSHARING_BREW
+            val res = repository.unshareBrewLog(hid, log)
+            _isBusy.value = false
+            _busyAction.value = BusyAction.NONE
+            res.onSuccess {
+                emitMessage(context.getString(R.string.share_unshared_success))
+                onSuccess()
+            }.onFailure {
+                emitMessage(context.getString(R.string.error_generic))
+            }
+        }
+    }
+
+    fun loadSharedBrew(shareId: String) {
+        val clean = shareId.trim()
+        if (!BrewShareLinkHelper.isValidShareId(clean)) {
+            _sharedBrewPreviewState.value = SharedBrewPreviewUiState.NotFound(clean)
+            return
+        }
+        viewModelScope.launch {
+            _sharedBrewPreviewState.value = SharedBrewPreviewUiState.Loading(clean)
+            val res = repository.getSharedBrew(clean)
+            res.onSuccess { shared ->
+                _sharedBrewPreviewState.value = if (shared != null) {
+                    SharedBrewPreviewUiState.Loaded(shared)
+                } else {
+                    SharedBrewPreviewUiState.NotFound(clean)
+                }
+            }.onFailure { err ->
+                _sharedBrewPreviewState.value = SharedBrewPreviewUiState.Error(
+                    shareId = clean,
+                    message = err.message.orEmpty()
+                )
+            }
+        }
+    }
+
+    fun dismissSharedBrewPreview() {
+        _sharedBrewPreviewState.value = SharedBrewPreviewUiState.Idle
+    }
+
+    fun importSharedBrewToForm(
+        context: Context,
+        sharedBrew: SharedBrew,
+        targetStation: BrewStation,
+        targetBean: Bean,
+        includeReferenceNote: Boolean
+    ) {
+        val noteBody = if (includeReferenceNote) {
+            val gearText = listOf(sharedBrew.machineName, sharedBrew.grinderName)
+                .filter { it.isNotBlank() }
+                .joinToString(" / ")
+            val unitLabel = context.getString(sharedBrew.grindUnitEnum().labelRes)
+            val beanRef = listOf(sharedBrew.beanName, sharedBrew.beanRoaster)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            buildString {
+                appendLine(context.getString(R.string.shared_brew_import_note_header, sharedBrew.authorName))
+                if (beanRef.isNotBlank()) {
+                    appendLine(context.getString(R.string.shared_brew_import_note_bean, beanRef))
+                }
+                val grindSummary = "${DialInEngine.formatNumber(sharedBrew.grindSetting)} $unitLabel"
+                if (gearText.isNotBlank()) {
+                    appendLine(context.getString(R.string.shared_brew_import_note_gear, gearText, grindSummary))
+                } else {
+                    appendLine(context.getString(R.string.shared_brew_import_note_grind_only, grindSummary))
+                }
+                if (sharedBrew.equipmentDetail.isNotBlank()) {
+                    appendLine(sharedBrew.equipmentDetail)
+                }
+                if (sharedBrew.notes.isNotBlank()) {
+                    append(sharedBrew.notes)
+                }
+            }.trim().take(500)
+        } else {
+            ""
+        }
+
+        selectActiveStation(targetStation.id)
+        selectBean(targetBean.id)
+        _preloadedRecipe.value = PreloadedBrewRecipe(
+            beanId = targetBean.id,
+            stationId = targetStation.id,
+            doseG = sharedBrew.doseG,
+            yieldG = sharedBrew.yieldG,
+            timeSeconds = sharedBrew.timeSeconds,
+            grindSetting = sharedBrew.grindSetting,
+            waterTempC = sharedBrew.waterTempC,
+            waterProfile = sharedBrew.waterProfile,
+            equipmentDetail = if (includeReferenceNote) sharedBrew.equipmentDetail else "",
+            tdsPercent = sharedBrew.tdsPercent,
+            notes = noteBody
+        )
+        _sharedBrewPreviewState.value = SharedBrewPreviewUiState.Idle
+        _brewSubTab.value = BrewSubTab.NEW_BREW
+        _selectedTab.value = MainTab.LOG
+        emitMessage(context.getString(R.string.shared_brew_imported_msg))
     }
 
     fun toggleSweetSpot(context: Context, beanId: String, logId: String, pin: Boolean) {

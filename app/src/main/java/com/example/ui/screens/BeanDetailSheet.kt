@@ -62,7 +62,6 @@ import com.example.data.model.Bean
 import com.example.data.model.BrewLog
 import com.example.data.model.BrewMethod
 import com.example.data.model.BrewStation
-import com.example.ui.components.RecipeShareHelper
 import com.example.ui.components.SmartPhotoThumbnail
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TastingNoteReadOnlyPills
@@ -102,7 +101,8 @@ fun BeanDetailSheet(
     onRestock: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onUnpinSweetSpot: (BrewLog) -> Unit
+    onUnpinSweetSpot: (BrewLog) -> Unit,
+    onShareSweetSpot: (log: BrewLog, bean: Bean, station: BrewStation?) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -343,7 +343,7 @@ fun BeanDetailSheet(
                                 TextButton(
                                     onClick = {
                                         val st = stations.firstOrNull { it.id == sweetSpot.stationId }
-                                        RecipeShareHelper.shareRecipe(context, bean, st, sweetSpot)
+                                        onShareSweetSpot(sweetSpot, bean, st)
                                     },
                                     modifier = Modifier.testTag("share_sweet_spot_button")
                                 ) {
